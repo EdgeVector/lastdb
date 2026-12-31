@@ -30,15 +30,6 @@ pub(super) fn see(seen: &mut Seen, stream: &str, entry: &SignedEntry) {
         .or_insert(one);
 }
 
-/// Add what a later pass of the same turn saw.
-pub(super) fn merge(seen: &mut Seen, later: Seen) {
-    for (stream, one) in later {
-        seen.entry(stream)
-            .and_modify(|before| *before = (*before).max(one))
-            .or_insert(one);
-    }
-}
-
 /// The stored form of a level: two bytes, big-endian. `None` for bytes of another length.
 fn level_of(bytes: &[u8]) -> Option<FeatureLevel> {
     <[u8; FeatureLevel::BYTES]>::try_from(bytes)

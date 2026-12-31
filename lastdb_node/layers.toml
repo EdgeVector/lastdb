@@ -22,10 +22,9 @@ modules = [
   "personal_identity",
   "personal_seal",
   "prepare_stop",
-  "snapshot_move",
   "soft_restart",
-  "in_process",
   "shutdown",
+  "worker",
   "profile",
 ]
 
@@ -52,8 +51,6 @@ name = "host"
 doc = "The booted node host: its one table of open databases, the one registry of every database, and open read links."
 modules = [
   "host",
-  "pairing",
-  "pairing_stores",
   "share_link",
 ]
 
@@ -66,9 +63,10 @@ modules = [
 
 [[layer]]
 name = "surface"
-doc = "Owner-socket route handlers (exec)."
+doc = "Owner-socket route handlers (exec) and device pairing."
 modules = [
   "exec",
+  "pairing",
 ]
 
 [[layer]]

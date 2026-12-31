@@ -8,6 +8,8 @@ pub use enrollment::{
     load_verified_cloud_credentials, pin_environment_from_home, recovery_device_id,
     register_native_device, seed_from_phrase, VerifiedHomeCredentials,
 };
+#[cfg(feature = "embedded")]
+pub(crate) use local_relay::open_with_local_relay;
 pub(crate) use local_relay::{
     direct_sync_relay, local_development_relay, local_owner_relay, local_relay,
 };
@@ -62,12 +64,15 @@ pub fn describe_cloud_refusal(
     }
 }
 
-/// The relay that `LASTDB_RELAY_URL` names, if it names one.
+/// The relay that `LASTDB_RELAY_URL` names, or the relay on this machine that an embedded node
+/// was opened with.
 #[must_use]
 pub fn explicit_relay_url() -> Option<String> {
-    let url = std::env::var("LASTDB_RELAY_URL").ok()?;
-    let trimmed = url.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    let named = std::env::var("LASTDB_RELAY_URL").ok();
+    named
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty())
+        .or_else(local_relay::opened)
 }
 
 /// True when `raw` is an `http://` URL targeting a loopback address or `localhost`.

@@ -161,35 +161,6 @@ pub(super) fn remember_upload(
     save(home, db, &address, &(position, entry))
 }
 
-pub(in crate::log_sync::personal) fn confirmed_upload(
-    home: &Path,
-    db: &str,
-    key: &[u8; 32],
-    creation: &str,
-    name: &str,
-) -> Result<Option<(Source, String)>, String> {
-    let Some(dir) = directory(home, db, false)? else {
-        return Ok(None);
-    };
-    let address = upload_address(db, key, creation, name)?;
-    let Some(data) = dir.read(&address.name).map_err(|_| DISK)? else {
-        return Ok(None);
-    };
-    if data.len() > MAX_HINT {
-        return Err(INVALID.into());
-    }
-    let bytes = Zeroizing::new(open(&address.key, &address.bound, &data).map_err(|_| INVALID)?);
-    let (position, entry): (Position, String) =
-        serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    let Some((_, source)) = Address::new(db, key, &position)?.read(&dir, &position)? else {
-        return Ok(None);
-    };
-    if source.file_name.as_deref() != Some(name) || !relay_protocol::is_hex64(&entry) {
-        return Err(INVALID.into());
-    }
-    Ok(Some((source, entry)))
-}
-
 /// A native snapshot seed has no signed upload position. Some older
 /// snapshots also reused a different write's encrypted content. Preserve
 /// the original source separately from the position of the recovered slot.

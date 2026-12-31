@@ -1,7 +1,6 @@
-//! Always-on request authentication, nonce replay detection, and optional `--refuse-first`
-//! retryable 429 injection for protocol routes.
+//! Request authentication and nonce replay detection for the signed routes.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,17 +14,20 @@ use relay_protocol::{error_fields, NONCE_RETENTION_SECS};
 
 use crate::auth;
 use crate::error::ApiError;
-use crate::request_log::route_of;
 
 const MAX_NONCES: usize = 16_384;
 
+/// Nonces seen on authenticated requests: a replayed nonce is always 401, as on LastDB Cloud.
 #[derive(Default)]
-struct SeenNonces {
+pub(crate) struct SeenNonces(Mutex<Nonces>);
+
+#[derive(Default)]
+struct Nonces {
     order: VecDeque<((NodeKey, String), u64)>,
     set: HashSet<(NodeKey, String)>,
 }
 
-impl SeenNonces {
+impl Nonces {
     fn insert(&mut self, key: (NodeKey, String), now_secs: u64) -> bool {
         self.evict_expired(now_secs);
         if self.set.contains(&key) {
@@ -54,34 +56,10 @@ impl SeenNonces {
     }
 }
 
-pub(crate) struct Refusals {
-    /// Route to the field of the refusal it still owes (`--refuse-first`).
-    owed: Mutex<HashMap<String, String>>,
-    /// Nonces seen on authenticated requests: a replayed nonce is always 401, as on LastDB Cloud.
-    nonces: Mutex<SeenNonces>,
-}
-
-impl Refusals {
-    pub(crate) fn parse(specs: &[String]) -> Result<Arc<Self>, String> {
-        let mut owed = HashMap::new();
-        for spec in specs {
-            let (route, field) = spec
-                .split_once('=')
-                .filter(|(route, field)| !route.is_empty() && !field.is_empty())
-                .ok_or_else(|| format!("--refuse-first {spec:?} is not ROUTE=FIELD"))?;
-            owed.insert(route.to_owned(), field.to_owned());
-        }
-        Ok(Arc::new(Self {
-            owed: Mutex::new(owed),
-            nonces: Mutex::new(SeenNonces::default()),
-        }))
-    }
-}
-
-/// Authenticate every `POST` to a protocol route once, enforce nonce uniqueness, apply any
-/// configured `--refuse-first` 429, and attach [`auth::Caller`] to request extensions.
-pub(crate) async fn auth_and_refuse(
-    State(refusals): State<Arc<Refusals>>,
+/// Authenticate every `POST` to a protocol route once, enforce nonce uniqueness, and
+/// attach [`auth::Caller`] to request extensions.
+pub(crate) async fn authenticate(
+    State(seen): State<Arc<SeenNonces>>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -103,21 +81,13 @@ pub(crate) async fn auth_and_refuse(
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let fresh = refusals
-        .nonces
+    let fresh = seen
+        .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert((caller.signer, caller.nonce.clone()), now_secs);
     if !fresh {
         return ApiError::unauthorized(error_fields::NONCE).into_response();
-    }
-    let field = refusals
-        .owed
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&route_of(parts.uri.path()));
-    if let Some(field) = field {
-        return ApiError::rate_limited(field).into_response();
     }
     parts.extensions.insert(caller);
     next.run(Request::from_parts(parts, Body::from(bytes)))

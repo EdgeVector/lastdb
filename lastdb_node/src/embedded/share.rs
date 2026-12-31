@@ -271,7 +271,6 @@ async fn accept(
     drop(creating);
     match crate::log_sync::open_waiting(host, &entry.id).await {
         Waited::Open | Waited::Waits => {}
-        Waited::NeedsUpgrade => return Err("the relay needs a newer LastDB".into()),
         Waited::Failed(error) => {
             return Err(format!("the received database did not open: {error}"))
         }

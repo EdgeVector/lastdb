@@ -65,7 +65,8 @@ impl DecodedBundle {
 /// never has to publish an index entry or give the reader a segment descriptor.
 ///
 /// # Errors
-/// Refuses an invalid frame, an unsupported entry, or a mismatch with the expected chain.
+/// Refuses an invalid frame or a mismatch with the expected chain. An entry that a newer LastDB
+/// signed is returned as it is: the reader keeps it, and its stream waits there.
 pub fn decode_bundle(opened: &[u8], expected: BundleCursor) -> Result<DecodedBundle, String> {
     decode(opened, expected, false)
 }
@@ -95,14 +96,6 @@ fn decode(opened: &[u8], expected: BundleCursor, overlap: bool) -> Result<Decode
     let mut next = expected;
     for frame in frames {
         let entry = SignedEntry::from_frame(frame).map_err(|error| error.to_string())?;
-        if let Some(level) = entry.needs_newer() {
-            return Err(format!(
-                "direct R2 bundle requires LastDB feature level {level:?}"
-            ));
-        }
-        if !entry.understood() {
-            return Err("direct R2 bundle contains an unsupported entry".into());
-        }
         let header = entry.header();
         let same_stream = header.database_id == next.database
             && header.signer == next.signer

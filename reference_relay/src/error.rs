@@ -30,26 +30,6 @@ impl ApiError {
         Self::new(ErrorCode::Conflict, field)
     }
 
-    /// A stream that a `blob/drop` named as its condition is not as named: its head moved, or it
-    /// holds an entry above its head. `field` is `snapshot` for the snapshot stream and `heads`
-    /// for a listed one.
-    pub(crate) fn heads_moved(field: &'static str) -> Self {
-        Self::new(ErrorCode::Heads, field)
-    }
-
-    pub(crate) fn rate_limited(field: impl Into<String>) -> Self {
-        Self::new(ErrorCode::RateLimited, field)
-    }
-
-    /// The entries asked for were dropped by a trim after a snapshot named them.
-    pub(crate) fn trimmed(field: impl Into<String>) -> Self {
-        Self::new(ErrorCode::Trimmed, field)
-    }
-
-    pub(crate) fn batch_too_large(field: impl Into<String>) -> Self {
-        Self::new(ErrorCode::BatchTooLarge, field)
-    }
-
     /// Internal storage or relay failure (HTTP 500 `unavailable`).
     pub(crate) fn unavailable(field: impl Into<String>) -> Self {
         Self::new(ErrorCode::Unavailable, field)

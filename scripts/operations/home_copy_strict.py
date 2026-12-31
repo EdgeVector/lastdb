@@ -95,8 +95,7 @@ def prove_apps_step(work):
 
 
 def seed_and_copy(source, target, args, previous, media, files, work):
-    """Seed the pinned nightly and copy it onto the build under test. Returns the summary line and whether the
-    old-client cloud start should still run."""
+    """Seed the pinned nightly and copy it onto the build under test. Returns the summary line."""
     import home_copy_proof as proof
     from record_runs import require
 
@@ -136,5 +135,4 @@ def seed_and_copy(source, target, args, previous, media, files, work):
     if old:
         line += prove_apps_step(work)
     print(line, flush=True)
-    # The old-client cloud start drives the source with the strict client; a pre-strict source cannot answer it.
-    return line, not old
+    return line

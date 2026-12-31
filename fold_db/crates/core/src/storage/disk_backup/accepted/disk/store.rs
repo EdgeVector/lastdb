@@ -188,17 +188,6 @@ pub(super) fn chain_seq(physical: &V2Home, chain_key: &str) -> Result<Option<u64
     }
 }
 
-/// Stored byte length of the device's `chain_key` metadata row, if present.
-pub(super) fn chain_bytes(physical: &V2Home, chain_key: &str) -> Result<Option<u64>, Error> {
-    let namespace = crate::storage::format::METADATA_NAMESPACE;
-    let found = get_many(physical, namespace, &[chain_key.to_owned()])?;
-    Ok(found
-        .into_iter()
-        .next()
-        .flatten()
-        .map(|bytes| bytes.len() as u64))
-}
-
 /// True when `metadata` holds any `signed-replay-head:` row from an incoming signed-log stream.
 pub(super) fn has_any_stream_head(physical: &V2Home) -> Result<bool, Error> {
     let namespace = crate::storage::format::METADATA_NAMESPACE;

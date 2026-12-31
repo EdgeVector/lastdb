@@ -196,17 +196,3 @@ pub(super) fn remove_tree(path: &Path) -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
-
-/// Only a snapshot with file references needs the new reader. Its record files
-/// have the existing native cap. References share the manifest byte budget.
-pub(super) fn for_publication(files: Vec<FileEntry>, linked: bool) -> Result<Manifest, String> {
-    let mut list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
-    if linked {
-        list.version = super::attachment_index::VERSION;
-    }
-    validate_native(&list)?;
-    if list.upload_bytes()?.len() as u64 > MANIFEST_LIMIT {
-        return Err("the snapshot manifest exceeds the allowed size".into());
-    }
-    Ok(list)
-}

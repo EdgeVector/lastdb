@@ -141,7 +141,6 @@ When crash reports are on, an event holds only the release SHA, `environment=use
 ├── swift/                      # LastDB Swift SDK sources + UniFFI bindings
 ├── lastdb_node/                # Mini product: lastdb + lastdbd (host, UDS, sync)
 ├── reference_relay/            # in-repo relay for the CI proofs
-├── relay_probe/                # relay checks a real node cannot make (raw signed entries, no model)
 ├── relay_transfer/             # presigned blob uploads and downloads
 ├── schema_service/             # shared schema types + offline advice vocabulary
 │   └── crates/{schema_types,core}

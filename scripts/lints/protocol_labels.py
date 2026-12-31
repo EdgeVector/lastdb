@@ -80,7 +80,7 @@ def main():
         for name in stale:
             print(f"{name}: is in ALLOW and holds no label literal; remove it", file=sys.stderr)
         print(f"protocol-labels: FAIL {len(failed)} label literal(s) outside contracts/. Use the constant of the "
-              "contract crate, or call frame-tool from a script.", file=sys.stderr)
+              "contract crate.", file=sys.stderr)
         return 1
     print(f"protocol-labels: OK ({len(LABELS)} labels, {len(STORE)} store names, {len(ALLOW)} allowed file(s))")
     return 0

@@ -51,12 +51,8 @@ const MAY_NOT_SHARE: &str = "this node's key may not share this database";
 /// publication and delivery are checked by their respective cloud operations;
 /// retained sync errors remain diagnostic history for their own databases.
 fn link(host: &Host, database: &Database) -> Result<DatabasesShareLinkReply, HostError> {
-    if host.direct_r2 {
-        if !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
-            return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
-        }
-    } else {
-        host.require_relay_database_management()?;
+    if !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
+        return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
     }
     let id = database.id.as_str();
     let author = crate::database_author::of(&host.home, id);
@@ -67,9 +63,6 @@ fn link(host: &Host, database: &Database) -> Result<DatabasesShareLinkReply, Hos
         return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
     }
     ensure_enrolled(host, id).map_err(host_error)?;
-    if author.is_none() && !matches!(database.keys, crate::host::databases::KeySource::SeedAndId) {
-        return Err(HostError::new(ErrorCode::PermissionDenied, MAY_NOT_SHARE));
-    }
     match crate::share_link::issue(host, database) {
         Ok(token) => Ok(DatabasesShareLinkReply {
             database: id.to_owned(),

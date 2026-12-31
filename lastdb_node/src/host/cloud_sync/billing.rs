@@ -94,22 +94,6 @@ pub(super) fn unavailable(error: &str) -> bool {
 }
 
 impl CloudSyncTracker {
-    /// Ask the next billing check to run now instead of waiting for `HEALTHY_CHECK`.
-    pub(crate) fn refresh_billing_now(&self) {
-        let mut state = self.lock();
-        state.billing.healthy_next = None;
-        state.billing.next = None;
-    }
-
-    pub(crate) fn billing_pause(&self, pause: Duration) -> Duration {
-        let now = Instant::now();
-        self.lock()
-            .billing
-            .next
-            .filter(|at| *at > now)
-            .map_or(pause, |at| pause.min(at.saturating_duration_since(now)))
-    }
-
     /// Only check the local opt-out marker when there is something to say.
     pub(crate) fn append_payment_headers(&self, headers: &mut Vec<(String, String)>) {
         let state = self.lock();

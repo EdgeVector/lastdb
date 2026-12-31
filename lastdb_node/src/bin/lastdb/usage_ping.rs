@@ -58,12 +58,7 @@ pub(crate) fn hint_environment(home: Option<&Path>, cmd: Option<&Command>) {
 /// destination. Do not count that operation against the caller.
 pub(crate) fn counted_target(cmd: Option<&Command>) -> bool {
     let target = match cmd {
-        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => {
-            if a.relay_url.is_some() {
-                return false;
-            }
-            &a.into
-        }
+        Some(Command::Cloud(CloudCommand::Backup(BackupCommand::Restore(a)))) => &a.into,
         Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::Init(a)))) => &a.into,
         Some(Command::Admin(AdminCommand::Backup(AdminBackupCommand::RecoverCredentialsHome(
             a,

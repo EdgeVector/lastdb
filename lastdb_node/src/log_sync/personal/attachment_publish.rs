@@ -4,7 +4,7 @@
 
 use super::attachment_index::{self as index, Position, Row, Source};
 use super::snapshot_manifest::{FileEntry, MANIFEST_LIMIT};
-use super::{attachment_cache, recovery_inventory, snapshot_known, Ctx};
+use super::{attachment_cache, snapshot_known, Ctx};
 use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::relay::RelayClient;
 use fold_db::storage::disk_pack::snapshot::DatabaseSnapshot;
@@ -19,26 +19,6 @@ pub(super) struct Publication {
     pub(super) seeded: usize,
     pub(super) seeded_bytes: u64,
     missing: BTreeMap<String, Option<String>>,
-}
-
-async fn previous(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    head: Option<&mutation_log::SnapshotBody>,
-    pending: Option<&super::snapshot_pending::Plan>,
-) -> Result<Index, String> {
-    let Some(head) = head else {
-        return Ok(Default::default());
-    };
-    let list = recovery_inventory::previous_manifest(ctx, client, head, pending).await?;
-    if list.version != index::VERSION {
-        return Ok(Default::default());
-    }
-    Ok(
-        index::load(client, &ctx.database_id, ctx.sealer.content_key(), &list)
-            .await?
-            .unwrap_or_default(),
-    )
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -202,48 +182,26 @@ impl Inventory {
             .len() as u64
             + u64::from(!self.rows.is_empty());
         if self.encoded > MANIFEST_LIMIT {
-            return Err(format!(
-                "{}: attachment index exceeds the snapshot size limit",
-                super::snapshot_upload::TOO_LARGE
-            ));
+            return Err(
+                "snapshot cannot be published: attachment index exceeds the snapshot size limit"
+                    .into(),
+            );
         }
         self.rows.push(row);
         Ok(())
     }
 }
 
-/// Stream a bounded number of rows from the pinned cut, including files held
-/// by local paths. The reader never reopens a mutable user file.
-pub(super) async fn prepare(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cut: DatabaseSnapshot,
-    head: Option<&mutation_log::SnapshotBody>,
-    files: &mut Vec<FileEntry>,
-    links: super::attachment_links::Cut,
-    pending: Option<&mut super::snapshot_pending::Plan>,
-) -> Result<(DatabaseSnapshot, Publication), String> {
-    if !links.linked {
-        return Ok((cut, Publication::default()));
-    }
-    progress(ctx, "checking attachment references".into());
-    let prior = previous(ctx, client, head, pending.as_deref()).await?;
-    let retry = pending
-        .map(|p| std::mem::take(&mut p.attachments))
-        .unwrap_or_default();
-    prepare_from(ctx, client, cut, head, files, links, (prior, retry)).await
-}
-
 /// The rows of an attachment index, and the sealed bytes that hold them.
 pub(super) type Index = (Vec<Row>, Vec<u8>);
 
-/// As [`prepare`], from the index of the previous snapshot and the one of an attempt that
+/// Stream a bounded number of rows from the pinned cut, including files held
+/// by local paths. The reader never reopens a mutable user file. It starts from the index of the previous snapshot and the one of an attempt that
 /// did not finish.
 pub(super) async fn prepare_from(
     ctx: &Ctx<'_>,
     client: &RelayClient,
     cut: DatabaseSnapshot,
-    head: Option<&mutation_log::SnapshotBody>,
     files: &mut Vec<FileEntry>,
     links: super::attachment_links::Cut,
     (prior, retry): (Index, Index),
@@ -302,7 +260,6 @@ pub(super) async fn prepare_from(
                 available: inventory.held,
                 missing: inventory.unavailable,
             },
-            head,
         )
         .await?;
     }
@@ -328,10 +285,6 @@ fn progress(ctx: &Ctx<'_>, message: String) {
 /// The second pass is necessary only when the snapshot must seed missing
 /// attachment bytes. Read them again from the same immutable publication.
 impl Publication {
-    pub(super) fn needs_upload(&self) -> bool {
-        !self.missing.is_empty()
-    }
-
     pub(super) async fn seed(
         &mut self,
         ctx: &Ctx<'_>,

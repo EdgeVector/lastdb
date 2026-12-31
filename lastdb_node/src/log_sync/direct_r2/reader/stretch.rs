@@ -20,6 +20,8 @@ pub(super) struct Stretch<'a> {
     started: Instant,
     /// It went on past [`STRETCH`] because the node waits for its grant.
     waited: bool,
+    /// It ended, and does not go on again.
+    over: bool,
 }
 
 impl<'a> Stretch<'a> {
@@ -28,11 +30,15 @@ impl<'a> Stretch<'a> {
             ctx,
             started: Instant::now(),
             waited: false,
+            over: false,
         }
     }
 
     /// Whether the read goes on.
     pub(super) async fn goes_on(&mut self) -> bool {
+        if self.over {
+            return false;
+        }
         let spent = self.started.elapsed();
         if spent < STRETCH {
             return true;
@@ -42,6 +48,7 @@ impl<'a> Stretch<'a> {
                 .await
                 .unwrap_or(true);
         self.waited |= waits;
+        self.over = !waits;
         waits
     }
 

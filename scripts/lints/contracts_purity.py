@@ -141,7 +141,7 @@ def _crypto_consumer(repo: Path, manifest: Path, data: dict) -> list[str]:
 def _check_crypto_consumers(repo: Path) -> list[str]:
     root = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
     errors = _crypto_consumer(repo, repo / "Cargo.toml", root["workspace"])
-    for name in ("reference_relay", "relay_probe"):
+    for name in ("reference_relay",):
         path = repo / name / "Cargo.toml"
         errors.extend(_crypto_consumer(repo, path, tomllib.loads(path.read_text(encoding="utf-8"))))
     return errors

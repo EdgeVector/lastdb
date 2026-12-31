@@ -212,24 +212,17 @@ async fn author_optional_locked(
         .unwrap_or_else(PoisonError::into_inner)
         .ok_or(ChainError::Unconfirmed)?;
     let entry_id = authored.entry_id.to_hex();
-    if host.direct_r2 {
-        if let Err(error) = super::direct_r2::grant_publish::after_grant(
-            host,
-            &id,
-            &body,
-            &entry_id,
-            &authored.frame,
-        )
-        .await
-        {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                %error,
-                database = %id,
-                %entry_id,
-                "direct R2 grant registration was not confirmed; the journal retries"
-            );
-        }
+    if let Err(error) =
+        super::direct_r2::grant_publish::after_grant(host, &id, &body, &entry_id, &authored.frame)
+            .await
+    {
+        tracing::warn!(
+            target: "lastdbd::log_sync",
+            %error,
+            database = %id,
+            %entry_id,
+            "direct R2 grant registration was not confirmed; the journal retries"
+        );
     }
     Ok(Some(DatabasesGrantReply {
         database: id,

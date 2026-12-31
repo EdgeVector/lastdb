@@ -10,7 +10,6 @@ use crate::host::cloud_sync::SnapshotState;
 use crate::log_sync::direct_r2::facts;
 use crate::log_sync::direct_r2::reader::{snapshot, Source};
 use crate::log_sync::direct_r2::WriteOutcome;
-use crate::log_sync::personal::snapshot_upload::elapsed_ms;
 use crate::log_sync::personal::{
     attachment_chunks, attachment_links, attachment_missing, attachment_publish,
 };
@@ -172,7 +171,6 @@ impl Job<'_> {
             ctx,
             &client,
             cut,
-            None,
             files,
             links,
             (prior, Default::default()),
@@ -311,4 +309,8 @@ impl Job<'_> {
         }
         write.publish_snapshot_fact(id, kind, &fact, drops).await
     }
+}
+
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

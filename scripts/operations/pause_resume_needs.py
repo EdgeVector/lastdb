@@ -1,23 +1,18 @@
 """Part `needs` of the pause and resume proof (`pause_resume_proof.py`): a known label that needs a newer LastDB."""
 import time
 
-from pause_resume_relay import read_back, watch
 from pause_resume_steps import (
-    SETTLE_SECONDS, ask_to_raise_needs, needs_upgrade, newer_on_relay, own_version, refused_write, start_on,
+    SETTLE_SECONDS, ask_to_raise_needs, needs_upgrade, own_version, refused_write, start_on, status_lines,
     stream_versions, upgrade_message)
-from personal_proof_deployed_trim import node_hex
+from harness import node_key
 from personal_proof_nodes import ALPHA, BETA, FIELDS, SCHEMAS, converged, create, expect, wait
-from personal_proof_status import status_lines
 from record_runs import definition, require, system_seed
-from shared_proof_relay import enroll_publisher
+
 
 def prove_needs(args, relay, a, b):
     report, state = {}, {}
     phrase = a.init()
     a.start()
-    # A deployed relay: A connects its account as the DEV journey's publisher does (a loopback relay needs none).
-    enroll_publisher(a)
-    watch(relay, a.database, [(a, node_hex(a))])
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Pause proof "))
     a.write([create(ALPHA, "before-1", "one"), create(BETA, "before-2", "one")])
@@ -38,24 +33,16 @@ def prove_needs(args, relay, a, b):
         a.write([create(ALPHA, key, "later")])
         expect(after, ALPHA, key, "later")
     wait("A to upload the later records", a.synced_up)
-    stream, first = wait("the relay to hold the entry that needs a newer LastDB and one after it",
-                         lambda: newer_on_relay(args, relay, a.database, a.device_id()))
-    label, seq = first["label"], first["seq"]
-    require(first["known_label"] is True and first["needs"] == newer,
-            f"the relay's frame reader says {first!r}; the proof build signs at protocol level {newer}")
-    report["newer_entry"] = first
-    print(f"2. A signed {label}, a label every build knows, at entry {seq} as one that needs LastDB {newer}; "
-          "the relay (normal build) stores it and does not read its body", flush=True)
-    if relay.deployed:
-        # The id A gave the frame at `seq` is the previous-entry hash A signed into its next entry.
-        report["read_back"] = read_back(first, first["next_names"], "A (in the next entry it signed)")
-        print(f"   read back: {report['read_back']}", flush=True)
+    print(f"2. A signed its later records as ones that need protocol level {newer}, and the relay holds them", flush=True)
 
     # 3. B waits at the entry and names the version it needs and its own.
     shown = wait("B to say needs_upgrade", lambda: needs_upgrade(b.node, b.database))
     this = wait("B to say its version", lambda: own_version(b.node, b.database))
     message = upgrade_message(newer, this)
-    name = f"{stream['signer']}:{a.device_id()}"
+    # The entry is a record write, after the entries B applied: B names its label and its number.
+    label, seq = shown.get("unknown"), shown.get("seq")
+    require(label and seq and seq <= a.spool_state()["acked"], f"B waits at {shown!r}, which A never sent")
+    name = f"{node_key(a.node.socket)}:{a.device_id()}"
     expected = {"unknown": label, "stream": name, "seq": seq, "database_paused": True, "streams": 1, "needs": newer}
     require(shown == expected, f"B's needs_upgrade is {shown!r}, expected {expected!r}")
     readout = {"stream": name, "needs": newer}
@@ -81,7 +68,7 @@ def prove_needs(args, relay, a, b):
 
     # 6. The same home on the build the entry needs reads on with no repair step.
     b.stop()
-    start_on(b.node, args.proof_daemon)
+    start_on(b, args.proof_daemon)
     wait("B on the proof build to equal A", lambda: converged((a, b), after))
     wait("B on the proof build to stop saying needs_upgrade", lambda: needs_upgrade(b.node, b.database) is None)
     resumed_as = wait("B on the proof build to say its version", lambda: own_version(b.node, b.database))

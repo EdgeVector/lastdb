@@ -197,15 +197,10 @@ class Session:
         home = self.home(name)
         check_socket_path_limit(home)
         env = node_environment(home, self.relay_url())
-        start_process(home, [str(self.daemon), "--data-dir", str(home), *self.sync_mode(home)], env,
+        start_process(home, [str(self.daemon), "--data-dir", str(home)], env,
                       lambda: ready_node(self.cli, home))
         if self.state.get("env"):
             self.connect_node(name, env)
-
-    def sync_mode(self, home):
-        """Direct Sync on the local relay. A home of an older session keeps the sync it began with."""
-        fresh = not (home / "databases").exists()
-        return ("--sync-mode", "r2") if self.relay_url() and (fresh or (home / "direct-r2-home.json").exists()) else ()
 
     def connect_node(self, name, env):
         """Enroll the node's own fresh identity on the LastDB Cloud DEV relay, once: `lastdb cloud connect --dev`."""

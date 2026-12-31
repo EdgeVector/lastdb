@@ -5,10 +5,10 @@
 //! captured write is stamped with it at its commit, and the sync code reads it
 //! for every entry it signs.
 
+use rand::RngCore;
 use std::path::Path;
 
 use mutation_log::StreamId;
-use rand::RngCore;
 
 use crate::profile::private_fs as disk;
 
@@ -37,22 +37,6 @@ pub(crate) fn device_id(home: &Path) -> Result<StreamId, String> {
         return StreamId::parse(text).map_err(|_| "device id is not 64 lowercase hex".into());
     }
     let fresh = random_device_id();
-    disk::write_private(&path, format!("{fresh}\n").as_bytes())
-        .map_err(|_| "cannot write device id")?;
-    Ok(fresh)
-}
-
-/// Replace the installation's stream id with a new random one.
-///
-/// The signed-log device id is 32 bytes (`Hex32`), not a UUID. A UUIDv4 cannot
-/// name a stream. Pairing import calls this so the new device never reuses the
-/// source device id: two writers on one `(node_key, device_id)` stream break
-/// append-only history and Lamport ordering. The source id is not an input.
-pub(crate) fn replace_with_fresh(home: &Path) -> Result<StreamId, String> {
-    let fresh = random_device_id();
-    let path = home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(disk_format::layout::LOG_SYNC_DEVICE_FILE);
     disk::write_private(&path, format!("{fresh}\n").as_bytes())
         .map_err(|_| "cannot write device id")?;
     Ok(fresh)

@@ -597,16 +597,6 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 public protocol NodeProtocol: AnyObject, Sendable {
     
     /**
-     * Close the store, open it again, and replay from the relay. Embedded
-     * builds only. This does not replace the process.
-     *
-     * # Errors
-     *
-     * This build is not embedded, or the store could not be reopened.
-     */
-    func catchUpInProcess() throws 
-    
-    /**
      * Flush and close every open database on this node. Safe to call more than once.
      *
      * # Errors
@@ -959,7 +949,7 @@ public protocol NodeProtocol: AnyObject, Sendable {
      *
      * # Errors
      *
-     * The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+     * The node is closed or has no cloud connection.
      * Being offline is not an error.
      */
     func sync(budgetMs: UInt64) throws  -> SyncReport
@@ -1099,22 +1089,6 @@ public static func openWithSeedDirectR2(dataDir: String, relayUrl: String?, seed
 }
     
 
-    
-    /**
-     * Close the store, open it again, and replay from the relay. Embedded
-     * builds only. This does not replace the process.
-     *
-     * # Errors
-     *
-     * This build is not embedded, or the store could not be reopened.
-     */
-open func catchUpInProcess()throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lastdb_ffi_fn_method_node_catch_up_in_process(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
     
     /**
      * Flush and close every open database on this node. Safe to call more than once.
@@ -1778,7 +1752,7 @@ open func changes(database: String, after: UInt64)throws  -> ChangesPage  {
      *
      * # Errors
      *
-     * The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+     * The node is closed or has no cloud connection.
      * Being offline is not an error.
      */
 open func sync(budgetMs: UInt64)throws  -> SyncReport  {
@@ -3998,9 +3972,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase() != 46969) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_method_node_catch_up_in_process() != 55354) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lastdb_ffi_checksum_method_node_close() != 60666) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4109,7 +4080,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_method_node_changes() != 17287) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_method_node_sync() != 63658) {
+    if (uniffi_lastdb_ffi_checksum_method_node_sync() != 27605) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_constructor_node_open() != 63768) {

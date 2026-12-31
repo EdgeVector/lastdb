@@ -11,7 +11,7 @@ use crate::host::Host;
 use crate::log_sync::direct_r2::reader::{self, Source, Until};
 use crate::log_sync::direct_r2::{DirectRead, OwnerProgress};
 use crate::log_sync::personal::direct_turn::hold_position;
-use crate::log_sync::personal::{restore, Ctx, SyncDatabase};
+use crate::log_sync::personal::{hold, restore, Ctx, SyncDatabase};
 
 const MAX_FILES: u64 = 64;
 const MAX_STREAMS: usize = 8;
@@ -94,7 +94,16 @@ pub(super) async fn replay(
     let progress = &mut base.progress;
     let end = reader::catch_up(&ctx, &source, &base.roster, progress, None, Until::End).await?;
     if end.blocked {
-        return Err("direct R2 restore cannot resolve a blocked mutation".into());
+        let held = hold::held(&ctx).await?;
+        return Err(held.first().map_or_else(
+            || "direct R2 restore cannot resolve a blocked mutation".to_owned(),
+            |held| {
+                format!(
+                    "Upgrade LastDB, then restore again: the log has {}",
+                    held.what()
+                )
+            },
+        ));
     }
     verify_native_end(&ctx, &base.roster, &base.progress).await?;
     let mut counts = Counts {
@@ -115,7 +124,7 @@ pub(super) async fn replay(
 /// Staging homes are not marked direct-R2 until publication, so the ordinary database relay
 /// lookup is empty. Use the enrolled cloud API.
 fn attachment_relay(ctx: &Ctx<'_>) -> Result<String, String> {
-    crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
+    crate::log_sync::attachment_relay_url(ctx.host)
         .or_else(|| crate::cloud::direct_sync_relay(&ctx.host.home))
         .ok_or_else(|| "direct R2 restore needs the enrolled attachment relay".into())
 }
@@ -181,6 +190,7 @@ async fn context<'a>(host: &'a Host, base: &DevRestoredBase) -> Result<Ctx<'a>, 
     Ok(Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, creation)?),
+        log: None,
     })
 }
 

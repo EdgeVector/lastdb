@@ -86,9 +86,6 @@ The words of the LastDB sync protocol: the relay, the signed log, the stored syn
 | File | Name | Reason |
 |---|---|---|
 | `contracts/mutation_log/src/ids.rs` | `node_key` | `NodeKey` is the type of every node's public key (signer, owner, grantee, member); the retired name is the field, not the type. |
-| `scripts/operations/personal_proof_deployed.py` | `node_key` | A summary key (`publisher_node_key`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
-| `scripts/operations/personal_proof_deployed.py` | `device_id` | A summary key (`streams[].device_id`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
-| `scripts/operations/personal_proof_deployed.py` | `head_hash` | A summary key (`streams[].head_hash`) that lastdb-infra scripts/ops/audit_relay_storage.py reads. |
 | `scripts/operations/personal_proof_keys.py` | `order` | The sort order of an alternate-key read (`largest_first`): a data word, not a time. |
 | `contracts/disk_format/src/crypto.rs` | `device_id` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |
 | `contracts/disk_format/src/crypto.rs` | `publisher` | The constant of a frozen identity label (APP_PUBLISHER_KEY_INFO, CREDENTIALS_RECOVERY_DEVICE_ID_INFO; contracts/labels.toml frozen): its name follows the label bytes, which stay as they are. |

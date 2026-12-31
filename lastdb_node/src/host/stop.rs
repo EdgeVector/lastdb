@@ -7,7 +7,7 @@ use crate::shutdown::stage;
 
 /// End a start that received the stop signal before it served anything: no socket is bound and
 /// no task runs, so the stores close and the receipt says so. The next start goes on with
-/// what this one left (`log_sync::personal::catch_up`).
+/// what this one left.
 pub fn close_before_serving(
     rt: &tokio::runtime::Runtime,
     home: &Path,

@@ -21,7 +21,6 @@ LASTDB_SOURCES = ROOT / "swift" / "Sources" / "LastDB"
 
 REQUIRED_BINDING_SYMBOLS = (
     "openWithSeed",
-    "catchUpInProcess",
     "pairingCommit",
     "pairingStart",
     "restoreFromRecoveryPhrase",

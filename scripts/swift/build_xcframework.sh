@@ -225,7 +225,6 @@ cp "$stage/bindings/lastdb_ffi.patched.swift" "$bindings_out/lastdb_ffi.swift"
 
 # Symbol smoke check against the committed / refreshed bindings.
 for symbol in \
-  catchUpInProcess \
   pairingStart \
   pairingCommit \
   openWithSeed \

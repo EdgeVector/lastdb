@@ -6,7 +6,7 @@
 //! `stage_commit` records per-database ownership at `blobs/<database_id>/<blob_id>` first, then
 //! moves the verified file into `blobs/<blob_id>`, and removes the pending records of the digest.
 //! Download opens the file only when that database owns the digest, and the HTTP layer streams
-//! it in chunks. `blob_sweep` lists the blobs a database owns and drops them.
+//! it in chunks. `blob_list` lists the blobs a database owns.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -48,22 +48,6 @@ impl Drop for PartGuard {
 }
 
 impl Store {
-    /// True when `database_id` currently owns a committed blob `blob_id` of `bytes` bytes.
-    pub(crate) fn blob_exists(&self, database_id: &str, blob_id: &str, bytes: u64) -> bool {
-        bytes > 0
-            && is_hex64(database_id)
-            && is_hex64(blob_id)
-            && std::fs::metadata(self.db_blob_marker(database_id, blob_id)).is_ok()
-            && std::fs::metadata(self.blob_path(blob_id)).is_ok_and(|meta| meta.len() == bytes)
-    }
-
-    pub(crate) async fn record_file_exists(&self, database_id: &str, blob_id: &str) -> bool {
-        fs::metadata(self.db_blob_marker(database_id, blob_id))
-            .await
-            .is_ok()
-            && self.committed_len(blob_id).await.is_some()
-    }
-
     async fn committed_len(&self, blob_id: &str) -> Option<u64> {
         match fs::metadata(self.blob_path(blob_id)).await {
             Ok(meta) if meta.len() > 0 => Some(meta.len()),
@@ -236,8 +220,7 @@ impl Store {
             return Err(ApiError::conflict(error_fields::BYTES));
         }
         // Claim ownership before the content is visible under `blobs/`. A crash between the old
-        // order (rename, then marker) left a content file that `blob.list` and `blob.drop` cannot
-        // name; with log segments a retry often uses another digest, so that file stayed forever.
+        // order (rename, then marker) left a content file that no list names.
         if let Some(parent) = marker.parent() {
             fs::create_dir_all(parent)
                 .await
@@ -253,21 +236,6 @@ impl Store {
         // No pending record of the digest outlives its commit.
         self.clear_pending(database_id, blob_id).await;
         Ok(())
-    }
-
-    /// Read a completed staged upload for `(database_id, blob_id)` when one exists.
-    pub(crate) async fn read_staged_blob(
-        &self,
-        database_id: &str,
-        blob_id: &str,
-    ) -> ApiResult<Option<Vec<u8>>> {
-        let Some(path) = self.find_staging(database_id, blob_id).await? else {
-            return Ok(None);
-        };
-        fs::read(&path)
-            .await
-            .map(Some)
-            .map_err(|_| ApiError::not_found(error_fields::BLOB_ID))
     }
 
     /// Find a completed staging file for `(database_id, blob_id)` if one exists.

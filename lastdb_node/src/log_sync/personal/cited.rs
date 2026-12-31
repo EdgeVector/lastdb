@@ -44,9 +44,8 @@ use super::Ctx;
 
 mod codec;
 mod read;
-pub(super) use read::mine_rows;
 pub(in crate::log_sync) use read::{
-    creation, decided, grant_book, has_undecided_mine, heads, inbox, mine, named_grant,
+    creation, decided, grant_book, heads, inbox, mine, named_grant,
 };
 
 /// The row of the signed creation.

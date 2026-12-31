@@ -9,7 +9,7 @@ use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use serde::{Deserialize, Serialize};
 
 use super::outgoing::direct::BundleWrite;
-use super::{engine, outgoing, Ctx};
+use super::{engine, hold, outgoing, Ctx};
 use crate::host::Host;
 use crate::log_sync::direct_r2::metrics::{record, Event};
 use crate::log_sync::direct_r2::reader::{self, Source, StreamOutcome};
@@ -221,6 +221,9 @@ impl OwnerTurn<'_> {
         let _guard = lock.lock().await;
         let ctx = self.context(host, roster, progress).await?;
         let pass = self.read_peers(&ctx, roster, progress, due).await;
+        // A stream that waits for a newer LastDB shows in the status and pauses local writes
+        // from the turn that met it.
+        hold::note(&ctx, &hold::held(&ctx).await?, pass.failed.is_none());
         let moved = pass.moved;
         let reads = pass.reads.into_iter();
         let mut results: Vec<_> = reads.map(|(id, read)| (id, read.state)).collect();
@@ -258,9 +261,11 @@ impl OwnerTurn<'_> {
         let moderate_wait = if self.shared || behind {
             None
         } else {
-            let outcome = crate::log_sync::incorporate::moderate(&ctx, &[]).await?;
+            let outcome = crate::log_sync::incorporate::moderate(&ctx).await?;
             moderate_wait(&outcome)
         };
+        #[cfg(feature = "proof-future-label")]
+        crate::log_sync::proof_future::author_if_asked(host, self.database_id).await;
         Ok(DueTurn {
             results,
             moderate_wait,

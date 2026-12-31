@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::io;
-#[cfg(not(feature = "embedded"))]
 use std::io::IsTerminal;
 use std::path::Path;
 
@@ -220,35 +219,17 @@ impl super::Host {
     }
 }
 
+/// Whether a database of `home` that opens now captures its writes. A daemon without an account
+/// sends nothing, so it keeps no spool; it restarts when it connects. An embedded node does not
+/// restart on connect, so it captures from its first write.
+pub(super) fn sends_spool(home: &Path) -> bool {
+    cfg!(feature = "embedded") || crate::cloud::relay_base_url(home).is_some()
+}
+
 impl super::Host {
-    /// The relay URL for this host: its per-host override first, then env/saved credentials.
-    #[must_use]
-    pub(crate) fn relay_base_url(&self) -> Option<String> {
-        if self.direct_r2 {
-            return None;
-        }
-        self.relay_url_override
-            .clone()
-            .or_else(|| crate::cloud::relay_base_url(&self.home))
-    }
-
-    /// Whether a database that opens now captures its writes. A daemon without an account sends
-    /// nothing, so it keeps no spool; it restarts when it connects. An embedded node does not
-    /// restart on connect, so in Direct Sync it captures from its first write.
+    /// [`sends_spool`] of this home.
     pub(crate) fn sends_spool(&self) -> bool {
-        let connected = || crate::cloud::relay_base_url(&self.home).is_some();
-        self.relay_base_url().is_some()
-            || (self.direct_r2 && (cfg!(feature = "embedded") || connected()))
-    }
-
-    /// True when this host targets a local loopback development relay via its own override
-    /// or `LASTDB_DEV_LOCAL_RELAY=1`.
-    #[must_use]
-    pub(crate) fn is_local_dev_relay(&self) -> bool {
-        self.relay_url_override
-            .as_deref()
-            .is_some_and(crate::cloud::is_loopback_http_url)
-            || crate::cloud::local_development_relay()
+        sends_spool(&self.home)
     }
 }
 

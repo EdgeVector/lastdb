@@ -125,14 +125,6 @@ impl Entry {
         // why it cannot be read.
         made_here || !matches!(self.folder.join(LAYOUT_FILE).try_exists(), Ok(false))
     }
-
-    /// The node key of the owner of the database, in hex. `node`: the key of this node.
-    pub(crate) fn owner_hex(&self, node: NodeKey) -> String {
-        match &self.keys {
-            KeySource::SeedAndId => node.to_hex(),
-            KeySource::Link { owner, .. } => owner.to_hex(),
-        }
-    }
 }
 
 /// How long a local read makes a personal database active.
@@ -146,8 +138,6 @@ pub(crate) struct Database {
     pub(crate) store: Arc<FoldDB>,
     last_read: Mutex<Option<Instant>>,
     shared: std::sync::atomic::AtomicBool,
-    /// The folder of the store.
-    pub(crate) folder: PathBuf,
     /// Where the keys of the store come from.
     pub(crate) keys: KeySource,
 }
@@ -172,26 +162,6 @@ impl Database {
     pub(crate) fn is_shared(&self) -> bool {
         self.shared.load(std::sync::atomic::Ordering::Acquire)
     }
-
-    pub(crate) fn set_shared(&self, shared: bool) {
-        self.shared
-            .store(shared, std::sync::atomic::Ordering::Release);
-    }
-
-    pub(crate) fn last_read(&self) -> Option<Instant> {
-        *self
-            .last_read
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn read_active(&self, now: Instant) -> bool {
-        self.last_read().is_some_and(|at| recent_read(at, now))
-    }
-}
-
-fn recent_read(at: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(at) < READ_ACTIVITY_WINDOW
 }
 
 /// Why a database did not open.
@@ -273,7 +243,6 @@ pub(crate) async fn open(
         may_be_new,
         derived_creation: _,
     } = entry;
-    crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
     // A store that cannot be looked at is not taken for a missing one, or for a new one.
     let marker = folder.join(LAYOUT_FILE);
     let existing = match marker.try_exists() {
@@ -328,7 +297,6 @@ pub(crate) async fn open(
         store,
         last_read: Mutex::new(None),
         shared: std::sync::atomic::AtomicBool::new(is_link),
-        folder,
         keys,
     }))
 }
@@ -345,7 +313,7 @@ async fn finish_opened_store(
     if existing && !restore {
         store
             .db_ops()
-            .begin_first_snapshot(super::marked_direct(home))
+            .begin_first_snapshot()
             .await
             .map_err(|error| {
                 OpenError::Before(format!(
@@ -353,8 +321,7 @@ async fn finish_opened_store(
                 ))
             })?;
     }
-    let replacing = crate::snapshot_move::has_replacing_mark(home, id);
-    if capture && !replacing {
+    if capture {
         if let Some(author) = crate::database_author::of(home, id) {
             if author.creation().is_none() {
                 if let Ok(Some(entry)) = crate::database_creation::persisted(store).await {
@@ -365,7 +332,7 @@ async fn finish_opened_store(
             }
         }
     }
-    if !restore && !replacing {
+    if !restore {
         store
             .schema_manager()
             .recover_blocked_schemas()
@@ -389,7 +356,7 @@ pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool)
     for row in registry.rows() {
         let is_default = row.id == default_id;
         let given = matches!(row.read_key, owned::ReadKey::Given { .. });
-        let may_be_new = crate::pairing_stores::may_create_store(home, &row.id, is_default, given);
+        let may_be_new = is_default || given;
         let entry = Entry::of_registry(home, &row, is_default, default_sent, may_be_new);
         listed.push((row.id, entry));
     }

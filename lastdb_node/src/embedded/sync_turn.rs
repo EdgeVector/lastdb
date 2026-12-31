@@ -1,12 +1,10 @@
 //! `sync`: the one call that moves data between this node and the cloud. Nothing syncs until the
 //! app makes it.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{run_on_worker, Node};
-use crate::log_sync::sync_report::Ended;
+use super::Node;
 use crate::log_sync::{DatabaseSync, SyncOutcome, SyncReport};
 
 /// The hint after a sync that moved something, or that left a write unsent: someone is at work.
@@ -86,7 +84,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+    /// The node is closed, or its connection does not belong to it.
     /// Being offline is not an error: it is the outcome of each database.
     pub fn sync(&self, budget: Duration) -> Result<SyncReport, String> {
         if let Some(shared) = self.flight.join() {
@@ -103,11 +101,7 @@ impl Node {
     fn sync_now(&self, budget: Duration) -> Result<SyncReport, String> {
         let now = Instant::now();
         let until = now + budget.min(BUDGET_MAX);
-        let ended = if self.with_host(|host| Ok(host.direct_r2))? {
-            super::direct_r2::sync(self, until)?
-        } else {
-            self.relay_turn()?
-        };
+        let ended = super::direct_r2::sync(self, until)?;
         let moved = ended.values().any(|one| one.moved);
         let databases: Vec<DatabaseSync> = self.with_host(|host| {
             Ok(ended
@@ -129,29 +123,6 @@ impl Node {
             databases,
             next_in_ms: u64::try_from(next.as_millis()).unwrap_or(u64::MAX),
         })
-    }
-
-    /// One turn of a home that is still on the relay. It moves to Direct Sync when it can.
-    fn relay_turn(&self) -> Result<BTreeMap<String, Ended>, String> {
-        let (ended, connected) = self.with_host(|host| {
-            // A home where someone switched sync off is not a home without a connection.
-            let connected =
-                host.relay_base_url().is_some() || !crate::cloud::sync_enabled(&host.home);
-            let host = Arc::clone(host);
-            let ended = run_on_worker(&self.rt, async move {
-                Ok(crate::log_sync::sync_once(&host).await)
-            })?;
-            Ok((ended, connected))
-        })?;
-        // A received database can name its own relay, so an entry shows that something syncs.
-        if ended.is_empty() && !connected {
-            return Err("this home has no cloud connection, so nothing syncs".into());
-        }
-        if crate::in_process::requested(&self.home) {
-            self.catch_up_in_process()?;
-        }
-        self.move_to_direct()?;
-        Ok(ended)
     }
 
     /// When the next sync is worth its cost. A refusal that only a person can end, such as one

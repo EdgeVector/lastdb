@@ -332,6 +332,7 @@ impl First<'_> {
             let ctx = Ctx {
                 host: self.host,
                 target: Arc::clone(&cut.target),
+                log: None,
             };
             let job = Job {
                 ctx: &ctx,
@@ -374,6 +375,7 @@ impl First<'_> {
             let ctx = Ctx {
                 host: self.host,
                 target: Arc::new(SyncDatabase::of(self.host, &database, entry)?),
+                log: None,
             };
             outgoing::direct::number_waiting(&ctx, self.relay).await?;
         }

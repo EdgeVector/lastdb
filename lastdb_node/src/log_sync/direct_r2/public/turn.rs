@@ -59,12 +59,7 @@ pub(in crate::log_sync) async fn step(
     if !may_read(host, database_id, &database.store).await? {
         return Err(NO_GRANT.into());
     }
-    Ok(TurnOutcome {
-        received,
-        more,
-        shared: true,
-        ..TurnOutcome::default()
-    })
+    Ok(TurnOutcome { received, more })
 }
 
 /// Whether the grants in `store` let this node read the database now.

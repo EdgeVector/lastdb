@@ -34,8 +34,7 @@ fn check(home: &Path) -> Result<String, String> {
 }
 
 fn owned_restored(node: &Host, personal: &str) -> bool {
-    node.direct_r2
-        && node.owned.default_id() == personal
+    node.owned.default_id() == personal
         && node
             .owned
             .rows()

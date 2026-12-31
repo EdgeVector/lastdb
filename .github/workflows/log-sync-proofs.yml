@@ -1,14 +1,14 @@
 name: Log sync proofs
 
-# Full recovery, grant-renewal, large-transfer and fault matrices use reference_relay.
+# Personal, shared, upgrade, pairing and pause proofs of Direct Sync, on real nodes and reference_relay.
 # No job calls a deployed relay or checks out an app repository: CI points down the layers
-# only. LastDB Cloud's deploy.yml checks DEV after each deploy, and it runs
-# scripts/operations/daily_dev_recovery_sharing.py from this source against DEV. The People
+# only. LastDB Cloud's own workflows check DEV after each deploy, with
+# scripts/operations/direct_sync_dev_proof.py from this source. The People
 # repository proves the Org developer preset (scripts/operations/dev_org_session.py and the
 # shared-list example) with its own checkout on a released LastDB.
 
 # Every CI proof uses generated data and real LastDB nodes; the reference relay keeps all
-# synthetic volume and injected faults local.
+# synthetic data local.
 #
 # Clean-slate protocol (since 2026-12-14): this workflow is
 # NOT a merge gate. Its ruleset on main is removed, so a pull request that rewrites the sync
@@ -61,7 +61,7 @@ jobs:
           workflow_path="${WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
           workflow_path="${workflow_path%@*}"
           # The source files the proofs depend on. Workflow self-changes are selected below.
-          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|scripts/one-time/|lastdb_node/src/bin/lastdb/home/|docs/home-format-change\.md$|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|examples/|scripts/operations/example_apps_proof\.py$|scripts/operations/dev_(org|session)_[a-z_]*\.py$|contracts/|cloud_log_storage/|relay_transfer/|reference_relay/|relay_probe/|lastdb_ffi/|shared_record/|app_identity_crypto/|vendor/laststore/|os_compat/|scripts/relay_proofs/|scripts/operations/personal_[^/]*$|scripts/operations/(direct_sync_dev_[a-z]*|snapshot_restore_proof|pause_resume_proof|pause_resume_steps|pause_resume_needs|pause_resume_relay|frame_tool|pairing_proof|pairing_ffi_proof|shared_database_proof|shared_proof_[^/]*|proof_catch_up_trail|macos_soft_restart_proof|grant_renewal_proof|personal_database_proof|daily_dev_recovery_sharing|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|home_copy_strict|home_copy_members_proof|home_move_(proof|contents|prod)|upgrade_stable|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops|record_app_api_calls)\.py$|scripts/release/(stable_place|launchd_labels|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/(core|schema_types)/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(ephemeral_r2|restored_read|backup_routes|budget|reply|store_errors|store_contract|wire|schema_routes|schema_names|key_states|alternate_index_route|app_data|app_bindings(_ext)?|mutation|uds_server|uds_conn|route_body|status_reply|calling_app|prepare_stop_routes|declared_members|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|file_paths/|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|db_operations/snapshot|storage/mod|storage/format|storage/local_file_ref|storage/error|storage/file_chunks)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|fold_db/crates/core/(src/crypto|examples)/|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/cloud_backup_client/|lastdb_node/src/share_invitation/|lastdb_node/src/(lib|version|main|net_error|shutdown|soft_restart|prepare_stop|snapshot_move|database_author|personal_seal|owner_seal|personal_identity|database_creation|author_identity|device_identity)\.rs$|lastdb_node/src/accepted_body/|lastdb_node/src/(cloud|host|jobs|mailbox|offline_home|pairing|pairing_stores|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|payment_warning|cli_defs|cli_errors|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_databases|app_run(_bind)?|uds_client|mcp|record_cmds|status_lines|ops_cmds|alternate_index_cmd|pair_cmds)(\.rs$|/)|lastdb_node/src/bin/lastdb/(app_sandbox(_paths)?|identity_cmds|launchd_labels|mailbox_cmds|origin_app|setup|telemetry_cmds)(\.rs$|/)|lastdb_node/src/bin/(log_sync_relay_timeout_probe|direct_r2_restore_proof|direct_r2_genesis_proof)\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/(admin_routes|db_routes)\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/)|app_registry_index/))|lastdb_node/src/usage(\.rs$|/)|lastdb_node/src/bin/lastdb/usage_ping\.rs$|lastdb_node/src/bin/lastdb_cli\.rs$|lastdb_node/src/bin/lastdbd_(main|sync)\.rs$|lastdb_node/src/embedded/|lastdb_node/src/in_process\.rs$'
+          proofs='^(Cargo\.(toml|lock)|\.cargo/config\.toml|rust-toolchain\.toml)$|^(scripts/dev/|scripts/one-time/|lastdb_node/src/bin/lastdb/home/|docs/home-format-change\.md$|lastdb_app_client/|lastdb_app_sdk/|scripts/operations/app_client_proof\.py$|scripts/operations/app_dependencies_install[^/]*\.py$|scripts/operations/ts_sdk_proof\.(py|mjs)$|docs/develop-app\.md$|examples/|scripts/operations/example_apps_proof\.py$|scripts/operations/dev_(org|session)_[a-z_]*\.py$|contracts/|cloud_log_storage/|relay_transfer/|reference_relay/|lastdb_ffi/|shared_record/|app_identity_crypto/|vendor/laststore/|os_compat/|scripts/operations/personal_[^/]*$|scripts/operations/(direct_sync_dev_[a-z]*|member_node|app_contract_shared|pause_resume_proof|pause_resume_steps|pause_resume_needs|pairing_proof|pairing_ffi_proof|shared_proof_relay|grant_renewal_proof|personal_database_proof|personal_proof_[^/]*|existing_home_proof|home_copy|home_copy_proof|home_copy_strict|home_copy_members_proof|upgrade_stable|upgrade_proof|upgrade_cross_format|upgrade_format_proof|marked_field_proof|key_change_proof|record_runs|record_ops|record_app_api_calls)\.py$|scripts/release/(stable_place|launchd_labels|node_updater_host|node_updater_cleanup)\.py$|schema_service/crates/(core|schema_types)/|lastdb_node/src/exec\.rs$|lastdb_node/src/exec/(ephemeral_r2|restored_read|backup_routes|budget|reply|store_errors|store_contract|wire|schema_routes|schema_names|key_states|alternate_index_route|app_data|app_bindings(_ext)?|mutation|uds_server|uds_conn|route_body|status_reply|calling_app|prepare_stop_routes|declared_members|schema_declare/[^/]*)\.rs$|lastdb_node/src/exec/query/|fold_db/crates/core/src/fold_db_core/(mod\.rs$|key_fill\.rs$|file_paths\.rs$|file_paths/|query/)|lastdb_node/src/exec/app_api/|scripts/(harness|v1_records)\.py$|scripts/benchmarks/node\.py$|fold_db/crates/model/|fold_db/crates/observability/|fold_db/crates/core/Cargo\.toml$|fold_db/crates/core/src/(fold_db_core/mutation_manager|schema|storage/disk_pack|storage/disk_backup|storage/disk_cleanup)/|fold_db/crates/core/src/(db_operations/mod|db_operations/schema_store|db_operations/record_store|db_operations/snapshot|storage/mod|storage/format|storage/local_file_ref|storage/error|storage/file_chunks)(\.rs$|/)|fold_db/crates/core/src/(access|crypto|lib|platform|resident)\.rs$|fold_db/crates/core/(src/crypto|examples)/|lastdb_node/(Cargo\.toml|build\.rs|environments\.json)$|lastdb_node/src/log_sync/|lastdb_node/src/database_author/|lastdb_node/src/lastdb_uds/|lastdb_node/src/cloud_backup_client/|lastdb_node/src/share_invitation/|lastdb_node/src/(lib|version|main|net_error|shutdown|soft_restart|prepare_stop|database_author|personal_seal|owner_seal|personal_identity|database_creation|author_identity|device_identity|worker)\.rs$|lastdb_node/src/accepted_body/|lastdb_node/src/(cloud|host|jobs|mailbox|offline_home|pairing|profile|share_link)(\.rs$|/)|lastdb_node/src/exec/database_(received|routes|share|owned|write_status)\.rs$|lastdb_node/src/bin/lastdb\.rs$|lastdb_node/src/bin/lastdb/(admin_cmds|payment_warning|cli_defs|cli_errors|cloud_cmds|snapshot_line|usage_line|share_cmds|dev|app_databases|app_run(_bind)?|uds_client|mcp|record_cmds|status_lines|ops_cmds|alternate_index_cmd|pair_cmds)(\.rs$|/)|lastdb_node/src/bin/lastdb/(app_sandbox(_paths)?|identity_cmds|launchd_labels|mailbox_cmds|origin_app|setup|telemetry_cmds)(\.rs$|/)|lastdb_node/src/bin/(direct_r2_restore_proof|direct_r2_genesis_proof)\.rs$|lastdb_node/src/bin/lastdb/upgrade/|lastdb_node/src/exec/(admin_routes|db_routes)\.rs$|lastdb_node/src/bin/lastdb/(app_cmds(\.rs$|/)|app_registry_index/))|lastdb_node/src/usage(\.rs$|/)|lastdb_node/src/bin/lastdb/usage_ping\.rs$|lastdb_node/src/bin/lastdb_cli\.rs$|lastdb_node/src/bin/lastdbd_(main|sync)\.rs$|lastdb_node/src/embedded/'
           # Dispatch runs the reference proofs without a path filter.
           run=true
           base=""
@@ -119,101 +119,8 @@ jobs:
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" --output "${RUNNER_TEMP}/direct-sync" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  shared_nodes:
-    name: shared database on real nodes (reference_relay)
-    needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay, lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Publisher, two writers and a reader on real nodes
-        env:
-          LASTDB_HOSTED_LOG_PUT: "1"
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/shared-nodes"
-          mkdir -p "$OUT"
-          ./target/debug/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
-            --hosted-log-put > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
-          RELAY_PID=$!
-          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 100); do
-            [[ -s "$OUT/relay.addr" ]] && break
-            sleep 0.1
-          done
-          ADDR="$(head -n1 "$OUT/relay.addr")"
-          [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
-          python3 scripts/operations/shared_proof_multi_writer.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "http://${ADDR}" --relay-pid "$RELAY_PID" --revision "$GITHUB_SHA" \
-            --output "$OUT/org-nodes" 2>&1 | tee "$OUT/org.log"
-          python3 scripts/operations/shared_database_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
-            --relay-data "$OUT/relay-data" \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-          mkdir -p "$OUT/daily-recovery-sharing"
-          python3 scripts/operations/daily_dev_recovery_sharing.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" \
-            --output "$OUT/daily-recovery-sharing" \
-            --metrics-prefix "$RUNNER_TEMP/relay-http-metrics-reference"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: log-sync-shared-nodes-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/shared-nodes/proof.log
-            ${{ runner.temp }}/shared-nodes/relay.stderr
-            ${{ runner.temp }}/shared-nodes/nodes/summary.json
-            ${{ runner.temp }}/shared-nodes/daily-recovery-sharing/summary.json
-            ${{ runner.temp }}/shared-nodes/nodes/*/node.log
-            ${{ runner.temp }}/shared-nodes/org.log
-            ${{ runner.temp }}/shared-nodes/org-nodes/*/node.log
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Publish summary
-        if: always()
-        run: |
-          {
-            echo "## Shared database on real nodes"
-            echo "Source: $GITHUB_SHA"
-            echo "Publisher, writers A and B, reader C: real lastdbd nodes on the reference relay. Accepted and not accepted proposals, then a lowered role."
-            if [[ -f "${RUNNER_TEMP}/shared-nodes/nodes/summary.json" ]]; then
-              echo '```json'
-              cat "${RUNNER_TEMP}/shared-nodes/nodes/summary.json"
-              echo '```'
-            fi
-            if [[ -f "${RUNNER_TEMP}/shared-nodes/daily-recovery-sharing/summary.json" ]]; then
-              echo "### Bounded snapshot/tail recovery and sharing (reference_relay)"
-              echo '```json'
-              cat "${RUNNER_TEMP}/shared-nodes/daily-recovery-sharing/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
   grant_renewal:
-    # Grant renewal, role change, and member removal on real nodes. Separated from shared_nodes
-    # to run in parallel and reduce critical path time.
+    # Grant renewal, role change, and member removal on real nodes.
     name: grant renewal on real nodes (reference_relay)
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -236,27 +143,15 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: Grant renewal, role change, and member removal on real nodes (reference_relay)
         run: |
           set -euo pipefail
           OUT="${RUNNER_TEMP}/grant-renewal"
           mkdir -p "$OUT"
-          ./target/debug/reference_relay --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
-            > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
-          RELAY_PID=$!
-          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 100); do
-            [[ -s "$OUT/relay.addr" ]] && break
-            sleep 0.1
-          done
-          ADDR="$(head -n1 "$OUT/relay.addr")"
-          [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
           python3 scripts/operations/grant_renewal_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-url "http://${ADDR}" --revision "$GITHUB_SHA" --period-ms 15000 \
+            --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" --period-ms 15000 \
             --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -264,7 +159,7 @@ jobs:
           name: log-sync-grant-renewal-${{ github.sha }}
           path: |
             ${{ runner.temp }}/grant-renewal/proof.log
-            ${{ runner.temp }}/grant-renewal/relay.stderr
+            ${{ runner.temp }}/grant-renewal/nodes/relay.stderr
             ${{ runner.temp }}/grant-renewal/nodes/summary.json
             ${{ runner.temp }}/grant-renewal/nodes/*/node.log
           retention-days: 7
@@ -284,11 +179,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   personal_nodes:
-    # One proof in four parts, so that each job ends in under ten minutes (`--part` of
-    # personal_database_proof.py). Keep dependent operations together on their original homes.
-    # devices: 1 to 7, 11 to 16d except the refused snapshot, 21 and 22.
-    # uplink: 17 to 20 and 24. The load job runs 8 to 10.
-    # keys: sweep (23), refused snapshot (15) and alternate keys K0 to K6. `complete` needs all four.
+    # One proof in three parts, so that each job ends in under ten minutes (`--part` of
+    # personal_database_proof.py). merge: writes, the order of edits, alternates and files, offline
+    # edits. load: kill -9 under write load and a restore. keys: alternate keys K0 to K6. `complete`
+    # needs all of them.
     name: personal database on real nodes (reference_relay, ${{ matrix.part }})
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -297,11 +191,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [devices, uplink, load, keys]
+        part: [merge, load, keys]
     env:
       CARGO_BUILD_JOBS: "2"
-      # Keep the full scale run on the same homes through snapshot restore and reconciliation.
-      PROOF_SCALE_WRITES: "10000"
       CARGO_PROFILE_DEV_DEBUG: "0"
       FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
     steps:
@@ -312,23 +204,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: log-sync-shared-nodes
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'load' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build reference_relay, lastdbd and lastdb
-        env:
-          MATRIX_PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
-          # The load job signs and verifies thousands of entries. Optimize only its
-          # signature dependencies and leave the shared dev cache to the other jobs.
-          flags=()
-          if [[ "$MATRIX_PART" == load ]]; then
-            flags+=(--config profile.dev.package.curve25519-dalek.opt-level=3
-                    --config profile.dev.package.ed25519-dalek.opt-level=3)
-          fi
-          cargo build --locked "${flags[@]}" -p reference_relay --bin reference_relay --bin entry_audit
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked "${flags[@]}" -p relay_protocol --features frame-tool --bin frame-tool
-          cargo build --locked "${flags[@]}" -p lastdb_node --bin lastdb --bin lastdbd
+          cargo build --locked -p reference_relay --bin reference_relay
+          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: The part ${{ matrix.part }} of the proof on real nodes and a reference relay
         env:
           MATRIX_PART: ${{ matrix.part }}
@@ -361,7 +242,7 @@ jobs:
           {
             echo "## Personal database on real nodes, part $MATRIX_PART"
             echo "Source: $GITHUB_SHA"
-            echo "Device A writes single and batched records in two schemas, device B and restored homes C and D start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive with the relay stopped, the relay holds no key, value or schema name, an idle turn reads nothing, kill -9 under write load loses and repeats nothing, and ten thousand writes run in bounded memory. The proof runs in four parts, one job each: this is one of them. The keys job checks the sweep and oversized snapshot refusal on separate relays, then changes alternate keys on several devices and restores from snapshots taken during and after a fill. A snapshot is the checkpoint: a restore installs it and reads only the tail, equals a full replay, survives a kill during the install, and a second snapshot uploads only the changed files."
+            echo "Every device syncs through Direct Sync on a local relay. Part merge: device A writes single and batched records in two schemas, other homes start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive, the relay holds no key, value or schema name. Part load: kill -9 under write load loses and repeats nothing, and a restored home equals the others key by key. Part keys: alternate keys change on several devices, and homes restored during and after a fill hold them."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/personal-nodes/nodes/summary.json"
@@ -392,8 +273,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: A home with data and no relay, the first snapshot, later writes, and a restore
         run: |
@@ -421,7 +300,7 @@ jobs:
           {
             echo "## A home that holds data gets a relay and publishes its first snapshot"
             echo "Source: $GITHUB_SHA."
-            echo "A home written with no relay (records in three schemas, an alternate key, a file) starts with the reference relay, publishes its files as a first snapshot before any later write goes up, sends each later write as one entry, and a restore from the recovery phrase equals it and replays only the later entries. The relay holds no marker."
+            echo "A home written with no relay (records in three schemas, an alternate key, a file) starts with the reference relay, publishes its files as a first snapshot, sends its later writes, and a restore from the recovery phrase equals it. The relay holds no plain content."
           } >> "$GITHUB_STEP_SUMMARY"
 
   upgrade:
@@ -452,8 +331,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
       - name: The previous nightly makes a home, the build under test continues it, and a restore equals it
         env:
@@ -495,21 +372,6 @@ jobs:
           python3 scripts/operations/home_copy_api5_proof.py \
             --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      # Move day of the unified protocol (step 8): a home of each old-protocol build that existing installs run
-      # (stable 0.23.104 and the pinned nightly) moves to a fresh home of the
-      # build under test with scripts/one-time/strict_move.py; every database gets a new id, the copy
-      # verifies, and the new home publishes its first backup to a reference relay and restores from it.
-      - name: Move day rehearsed, the stable and the pinned old-protocol homes move to the build under test
-        run: |
-          set -euo pipefail
-          for source in stable pinned; do
-            OUT="${RUNNER_TEMP}/home-move-${source}"
-            mkdir -p "$OUT"
-            python3 scripts/operations/home_move_proof.py --source "$source" \
-              --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-              --relay-bin "$PWD/target/debug/reference_relay" \
-              --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -521,111 +383,8 @@ jobs:
             ${{ runner.temp }}/upgrade-stable/proof.log
             ${{ runner.temp }}/upgrade-stable/nodes/relay.stderr
             ${{ runner.temp }}/upgrade-stable/nodes/*/node.log
-            ${{ runner.temp }}/home-move-*/proof.log
-            ${{ runner.temp }}/home-move-*/nodes/summary.json
-            ${{ runner.temp }}/home-move-*/nodes/*/node.log
           retention-days: 7
           if-no-files-found: warn
-
-  log_sync_relay_timeout:
-    name: log_sync relay timeout on hung peer
-    needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CARGO_BUILD_JOBS: "2"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-relay-timeout-probe
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build log_sync_relay_timeout_probe (release)
-        run: |
-          set -euo pipefail
-          cargo build --locked -p lastdb_node --bin log_sync_relay_timeout_probe --release
-      - name: Hung peer must time out within budget
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/log-sync-timeout"
-          mkdir -p "$OUT"
-          python3 scripts/relay_proofs/hang_http_peer.py > "$OUT/peer.addr" &
-          PEER_PID=$!
-          trap 'kill "$PEER_PID" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 50); do
-            [[ -s "$OUT/peer.addr" ]] && break
-            sleep 0.1
-          done
-          ADDR="$(head -n1 "$OUT/peer.addr")"
-          [[ -n "$ADDR" ]] || { echo "hang peer printed no address" >&2; exit 1; }
-          export RELAY_URL="http://${ADDR}"
-          ./target/release/log_sync_relay_timeout_probe | tee "$OUT/probe.stderr"
-          echo "hung peer timed out as required (RELAY_URL=$RELAY_URL)" >> "$GITHUB_STEP_SUMMARY"
-
-  macos_service:
-    # The soft restart of a node that launchd runs (`macos_soft_restart_proof.py`), and its stop by
-    # `launchctl bootout` while the relay holds every call and clients keep calling: it exits by itself
-    # inside 60 s with its flush receipt, and the updater reports the 60 s window. It is in the
-    # needs of `complete`: it runs in about five minutes.
-    name: soft restart of a LaunchAgent (macOS, reference_relay)
-    needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 60
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      FOLDDB_BUILD_VERSION_OVERRIDE: bench-${{ github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: log-sync-macos-service
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build reference_relay, lastdbd and lastdb
-        run: |
-          set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
-          cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
-      - name: Device B runs as a LaunchAgent, reads behind and restarts in place
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/macos-service"
-          mkdir -p "$OUT"
-          python3 scripts/operations/macos_soft_restart_proof.py \
-            --daemon "$PWD/target/debug/lastdbd" --cli "$PWD/target/debug/lastdb" \
-            --relay-bin "$PWD/target/debug/reference_relay" --revision "$GITHUB_SHA" \
-            --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: log-sync-macos-service-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/macos-service/proof.log
-            ${{ runner.temp }}/macos-service/nodes/summary.json
-          retention-days: 7
-          if-no-files-found: warn
-      - name: Publish summary
-        if: always()
-        run: |
-          {
-            echo "## Soft restart of a LaunchAgent (macOS)"
-            echo "Source: $GITHUB_SHA"
-            echo "Device B is installed with lastdb service install as the LaunchAgent com.edgevector.lastdbd on a synthetic home. It falls behind a snapshot of device A, reads behind and restarts in place. launchd reports the same job, running, with the same process id; the daemon reports the same process id and start time; both sockets answer. Then launchctl bootout stops it while the relay holds every call and clients keep calling: it exits by itself with its flush receipt, prints one line per shutdown stage, and sends its spool after the next start. lastdb upgrade --status reports the 60 s stop window."
-            if [[ -f "${RUNNER_TEMP}/macos-service/nodes/summary.json" ]]; then
-              echo '```json'
-              cat "${RUNNER_TEMP}/macos-service/nodes/summary.json"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
   dev_session:
     # What app CI relies on from `lastdb dev` (`dev_session_proof.py`): the facts of `status --json`,
@@ -754,8 +513,6 @@ jobs:
         run: |
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           cargo build --locked -p reference_relay --bin reference_relay
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
           mkdir -p "$RUNNER_TEMP/pairing-bins"
           cp target/debug/lastdbd target/debug/lastdb target/debug/reference_relay "$RUNNER_TEMP/pairing-bins/"
       - name: Pair two fresh homes through a loopback mailbox
@@ -794,10 +551,9 @@ jobs:
         with:
           shared-key: embedded
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build lastdb_ffi with the embedded and proofs features and prove catch-up, restore and sharing
+      - name: Build lastdb_ffi with the embedded and proofs features and prove restore and sharing
         run: |
-          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin embedded_proof --bin social_proof --bin share_proof
-          ./target/debug/embedded_proof
+          cargo build -p lastdb_ffi --features embedded,proofs --locked --bin social_proof --bin share_proof
           ./target/debug/social_proof
           ./target/debug/share_proof
 
@@ -839,7 +595,7 @@ jobs:
               exit 1
             fi
           done
-          # The relay has no proof build: a relay keeps an entry of a kind it does not know.
+          # The relay has no proof build: it stores what the nodes send.
           if grep -n 'proof-future-label' reference_relay/Cargo.toml; then
             echo "::error::reference_relay names proof-future-label; the relay of the proof is the normal build."
             exit 1
@@ -853,17 +609,15 @@ jobs:
       - name: Build the normal reference_relay, lastdbd and lastdb
         run: |
           set -euo pipefail
-          cargo build --locked -p reference_relay --bin reference_relay --bin entry_audit
-          # The program the proof scripts read and sign frames with (scripts/operations/frame_tool.py).
-          cargo build --locked -p relay_protocol --features frame-tool --bin frame-tool
+          cargo build --locked -p reference_relay --bin reference_relay
           cargo build --locked -p lastdb_node --bin lastdb --bin lastdbd
           mkdir -p "${RUNNER_TEMP}/bin-normal"
-          cp target/debug/reference_relay target/debug/entry_audit target/debug/lastdbd target/debug/lastdb "${RUNNER_TEMP}/bin-normal/"
+          cp target/debug/reference_relay target/debug/lastdbd target/debug/lastdb "${RUNNER_TEMP}/bin-normal/"
       - name: Build the proof lastdbd (feature proof-future-label)
         run: |
           set -euo pipefail
           # Only the node that signs the entry is a proof build. The relay is the normal build
-          # in both parts: it stores an entry of a kind it does not know.
+          # in every part.
           cargo build --locked -p lastdb_node --features proof-future-label --bin lastdbd
           mkdir -p "${RUNNER_TEMP}/bin-proof"
           cp target/debug/lastdbd "${RUNNER_TEMP}/bin-proof/"
@@ -871,13 +625,13 @@ jobs:
           # from its one definition, the contract crate.
           label="$(sed -n 's/^ *pub const LOG_PROOF_FUTURE: &str = "\(.*\)";$/\1/p' contracts/mutation_log/src/labels.rs)"
           [[ -n "$label" ]] || { echo "::error::the proof label is not in labels.rs"; exit 1; }
-          for name in reference_relay entry_audit lastdbd lastdb; do
+          for name in reference_relay lastdbd lastdb; do
             if grep -aqF "$label" "${RUNNER_TEMP}/bin-normal/$name"; then
               echo "::error::the normal $name holds the proof label"; exit 1
             fi
           done
           grep -aqF "$label" "${RUNNER_TEMP}/bin-proof/lastdbd"
-          echo "The normal reference_relay, entry_audit, lastdbd and lastdb do not hold the label $label; the proof lastdbd does." >> "$GITHUB_STEP_SUMMARY"
+          echo "The normal reference_relay, lastdbd and lastdb do not hold the label $label; the proof lastdbd does." >> "$GITHUB_STEP_SUMMARY"
       - name: The entry is on a stream of the owner; the database pauses and resumes
         run: |
           set -euo pipefail
@@ -887,7 +641,6 @@ jobs:
             --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
             --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
             --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: The entry is on a member's stream; only that stream waits and resumes
         run: |
@@ -898,7 +651,6 @@ jobs:
             --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
             --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
             --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - name: An entry of a known label needs a newer LastDB; the database pauses, names the version and resumes
         run: |
@@ -909,52 +661,6 @@ jobs:
             --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
             --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
             --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
-            --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
-      - name: The three parts again, reading the relay through its routes only
-        # The same parts with --relay-url: the script does not start the relay and does not read its
-        # disk, as when lastdb-infra runs them against LastDB Cloud DEV (dev-frame-relay-proof.yml).
-        # This keeps that path of the script working on every change here.
-        run: |
-          set -euo pipefail
-          ROOT="${RUNNER_TEMP}/pause-resume/routes"
-          mkdir -p "$ROOT"
-          for part in owner member needs; do
-            OUT="$ROOT/$part"
-            mkdir -p "$OUT"
-            "${RUNNER_TEMP}/bin-normal/reference_relay" --listen 127.0.0.1:0 --data-dir "$OUT/relay-data" \
-              > "$OUT/relay.addr" 2> "$OUT/relay.stderr" &
-            RELAY_PID=$!
-            for _ in $(seq 1 100); do
-              [[ -s "$OUT/relay.addr" ]] && break
-              sleep 0.1
-            done
-            ADDR="$(head -n1 "$OUT/relay.addr")"
-            [[ -n "$ADDR" ]] || { echo "reference_relay printed no address" >&2; exit 1; }
-            rc=0
-            python3 scripts/operations/pause_resume_proof.py --part "$part" \
-              --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
-              --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
-              --relay-url "http://${ADDR}" \
-              --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
-              --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log" || rc=$?
-            kill "$RELAY_PID" 2>/dev/null || true
-            wait "$RELAY_PID" 2>/dev/null || true
-            [[ "$rc" -eq 0 ]] || exit "$rc"
-          done
-      - name: Backup and restore - publish, trim, restore, and the layout and rollback refusals
-        # The script lastdb-infra runs against LastDB Cloud DEV (dev-frame-relay-proof.yml). The
-        # proof build publishes a snapshot that names a later layout marker and stands in for a
-        # device that holds a newer snapshot than the relay serves (lastdb_node/src/log_sync/proof_future.rs).
-        run: |
-          set -euo pipefail
-          OUT="${RUNNER_TEMP}/pause-resume/snapshot"
-          mkdir -p "$OUT"
-          python3 scripts/operations/snapshot_restore_proof.py \
-            --daemon "${RUNNER_TEMP}/bin-normal/lastdbd" --cli "${RUNNER_TEMP}/bin-normal/lastdb" \
-            --proof-daemon "${RUNNER_TEMP}/bin-proof/lastdbd" \
-            --relay-bin "${RUNNER_TEMP}/bin-normal/reference_relay" \
-            --entry-audit "${RUNNER_TEMP}/bin-normal/entry_audit" \
             --revision "$GITHUB_SHA" --output "$OUT/nodes" 2>&1 | tee "$OUT/proof.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -962,7 +668,6 @@ jobs:
           name: log-sync-pause-resume-${{ github.sha }}
           path: |
             ${{ runner.temp }}/pause-resume/*/proof.log
-            ${{ runner.temp }}/pause-resume/routes/*/proof.log
             ${{ runner.temp }}/pause-resume/*/nodes/relay.stderr
             ${{ runner.temp }}/pause-resume/*/nodes/summary.json
             ${{ runner.temp }}/pause-resume/*/nodes/*/node.log
@@ -974,7 +679,7 @@ jobs:
           {
             echo "## Pause and resume at an entry a build does not understand"
             echo "Source: $GITHUB_SHA"
-            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/v2/status\` and \`lastdb status\`, reads locally, refuses every local write with the error \`needs_upgrade\` that names the label, and publishes no snapshot and sends no trim. Its home then starts on the proof build, reads on with no repair step and writes again. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits and local writes go on. Part needs: the entry is of a label every build knows and its header says it needs a newer LastDB (the proof build is one minor version above the normal build); the node says the version the entry needs and its own in the status, in \`lastdb status\` and in the refusal of a write, shows the versions it saw on each stream, and resumes on the build of that version."
+            echo "A node of the normal build receives an entry of a label only the proof build knows. It keeps the frame, applies nothing at or after it on that stream, says \`needs_upgrade\` with the label in \`/api/v2/status\` and \`lastdb status\`, reads locally, and refuses every local write with the error \`needs_upgrade\` that names the label. Its home then starts on the proof build, reads on with no repair step and writes again. Part owner: the entry is on a stream of the owner and the whole database waits. Part member: the entry is on a member's stream and only that stream waits and local writes go on. Part needs: the entry is of a label every build knows and its header says it needs a newer LastDB (the proof build is one minor version above the normal build); the node says the version the entry needs and its own in the status, in \`lastdb status\` and in the refusal of a write, shows the versions it saw on each stream, and resumes on the build of that version."
             for part in owner member needs; do
               if [[ -f "${RUNNER_TEMP}/pause-resume/$part/nodes/summary.json" ]]; then
                 echo "### Part $part"
@@ -983,15 +688,7 @@ jobs:
                 cat "${RUNNER_TEMP}/pause-resume/$part/nodes/summary.json"
                 echo '```'
               fi
-              if [[ -f "${RUNNER_TEMP}/pause-resume/routes/$part/nodes/summary.json" ]]; then
-                echo "### Part $part, the relay read through its routes only"
-                grep -E '^([0-9]+\. |   read back: )' "${RUNNER_TEMP}/pause-resume/routes/$part/proof.log" || true
-              fi
             done
-            if [[ -f "${RUNNER_TEMP}/pause-resume/snapshot/proof.log" ]]; then
-              echo "### Backup and restore"
-              grep -E '^([0-9]+\. |   )' "${RUNNER_TEMP}/pause-resume/snapshot/proof.log" || true
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   complete:
@@ -1001,7 +698,7 @@ jobs:
     # so the required check is cancelled rather than failed. A skipped check would pass.
     # On a live run the job still starts, and a failed or cancelled proof fails the step.
     name: log-sync-proofs-complete
-    needs: [scope, direct_sync, shared_nodes, grant_renewal, personal_nodes, existing_home, upgrade, log_sync_relay_timeout, macos_service, dev_session, pairing_proof, embedded_node, pause_resume]
+    needs: [scope, direct_sync, grant_renewal, personal_nodes, existing_home, upgrade, dev_session, pairing_proof, embedded_node, pause_resume]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

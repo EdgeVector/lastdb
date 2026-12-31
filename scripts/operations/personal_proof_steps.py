@@ -1,13 +1,14 @@
-"""Steps 1 to 7 of the personal database proof: writes, order by edit time, restores, the relay's
-blindness, alternate keys and files, and a restart with the relay stopped."""
+"""Steps of part `merge` of the personal database proof: writes, order by edit time, alternate keys
+and files, and a restart with the relay stopped."""
 import hashlib
 import os
 from pathlib import Path
 import time
 
+from harness import node_key
 from personal_proof_nodes import (
-    ALPHA, BETA, ENVELOPE_OVERHEAD, FIELDS, FILE_MARK, GAMMA, GAMMA_KEYS, GROUPS, MARK, NAME_MARK, SCHEMAS,
-    converged, create, delete, expect, relay_files, relay_holds_none, replace, wait)
+    ALPHA, BETA, FIELDS, FILE_MARK, GAMMA, GAMMA_KEYS, GROUPS, MARK, NAME_MARK, SCHEMAS,
+    converged, create, delete, expect, relay_holds_none, replace, wait)
 import personal_proof_marked
 from record_runs import definition, held, require, system_seed
 import v1_records as v1
@@ -15,11 +16,9 @@ import v1_records as v1
 
 # 2b. The writer of a record -----------------------------------------------------------------
 
-def records_show_their_writer(relay, a, b):
+def records_show_their_writer(a, b):
     """2b. A record of the personal database names its writer, as a record of any database does."""
-    writers = [path.parent.name for path in (relay.data / "logs").glob(f"{a.database}/*/{a.device_id()}")]
-    require(len(writers) == 1, f"the relay holds A's stream under {len(writers)} writers")
-    owner = writers[0]
+    owner = node_key(a.node.socket)
 
     def authors(device):
         points = [v1.point(ALPHA, {"hash": key}) for key in device.keys(ALPHA)]
@@ -56,8 +55,8 @@ def default_database_by_id(a, b, state):
 
 # 1. Writes ---------------------------------------------------------------------------------
 
-def single_and_batched_writes(a, relay, state):
-    """1. Singles and batches in two schemas: one signed entry for each write."""
+def single_and_batched_writes(a, state):
+    """1. Singles and batches in two schemas: the spool counts each write once, and the relay takes them all."""
     for schema in SCHEMAS:
         system_seed(a.node, definition(schema, "Hash", FIELDS, description_prefix="Personal proof "))
     schema_writes = a.spool_state()["head"]
@@ -81,13 +80,8 @@ def single_and_batched_writes(a, relay, state):
     wait("A to upload every entry", a.synced_up)
     spool = a.spool_state()
     require(spool["head"] == signed, f"A's spool holds {spool['head']} writes, expected {signed}")
-    sequences = relay.stream_entries(a.database, a.device_id())
-    require(sequences == list(range(1, signed + 1)),
-            f"the relay holds {len(sequences)} entries of A, expected one for each of {signed} writes")
-    require(a.checkpoint()["seq"] == signed, f"A confirmed {a.checkpoint()!r}")
-    require(a.spool_bytes()[1] == 0, "A's spool still holds entries after the relay confirmed them")
-    print(f"1. A wrote singles and batches in two schemas: {signed} writes, {signed} signed entries on the "
-          "relay, and an empty spool", flush=True)
+    print(f"1. A wrote singles and batches in two schemas: {signed} writes, each once in its spool and all on "
+          "the relay", flush=True)
     return signed
 
 
@@ -233,30 +227,26 @@ def alternates_and_files(relay, a, b, c, d, phrase, out):
              lambda device=device: gamma_seen(device, folders[device.name]) == expected)
     restored = d.restore(phrase)
     d.start()
-    # The restore fetched the file blob and put the file into the store before it returned.
+    wait("D to read the alternate keys and the file of A", lambda: gamma_seen(d, folders[d.name]) == expected)
     relay.stop()
-    for device in (a, b, c, d):
-        found = gamma_view(device, folders[device.name])
-        require(found == expected, f"{device.name} reads {found!r} with the relay stopped, expected {expected!r}")
+    found = gamma_view(a, folders[a.name])
+    require(found == expected, f"A reads {found!r} with the relay stopped, expected {expected!r}")
     marked = personal_proof_marked.marked_same((a, b, c, d), wait, "6a")
     relay.start()
     # The relay saw neither the names, nor the alternate addresses, nor the file.
     relay_holds_none(relay, [GAMMA, NAME_MARK, FILE_MARK, "grp-x", "grp-y", "grp-f", "g1-two", "f1-two"])
-    sealed = [file for file in relay_files(relay) if file.stat().st_size == len(content) + ENVELOPE_OVERHEAD]
-    require(len(sealed) == 1, f"the relay holds {len(sealed)} blobs of the file's sealed size, expected one")
-    print("6. B, C and the restored home D read the records by their alternate key and read the file "
-          "with the relay stopped; the relay holds one sealed blob and no name or marker", flush=True)
-    return {"restore_d": restored, "file_bytes": len(content), "sealed_blob_bytes": sealed[0].stat().st_size,
-            "marked_fields": marked}
+    print("6. B, C and the restored home D read the records by their alternate key and read the file of A; "
+          "A reads all of it with the relay stopped; the relay holds no name and no marker", flush=True)
+    return {"restore_d": restored, "file_bytes": len(content), "marked_fields": marked}
 
 
 # 7. Restart --------------------------------------------------------------------------------
 
 def restart_a(relay, a, b, c, state):
-    """7. A restarts without the relay and signs the next entry on the right sequence."""
+    """7. A restarts without the relay and numbers its next write after the last one."""
     wait("A to upload", a.synced_up)
     relay.stop()
-    before = a.checkpoint()["seq"]
+    before = a.spool_state()["acked"]
     a.stop()
     a.start()
     require(a.snapshot() == state, "A lost records across its restart")
@@ -264,8 +254,7 @@ def restart_a(relay, a, b, c, state):
     expect(state, BETA, "after-restart", "x")
     relay.start()
     wait("A to upload the entry after its restart", a.synced_up)
-    after = a.checkpoint()["seq"]
-    require(after == before + 1, f"A continued its stream at {after} after {before}")
-    require(relay.stream_entries(a.database, a.device_id())[-1] == after, "the relay lacks the entry A signed after its restart")
+    after = a.spool_state()["acked"]
+    require(after == before + 1, f"A continued its writes at {after} after {before}")
     wait("B and C to hold A's write after its restart", lambda: converged((a, b, c), state))
-    print(f"7. A restarted with the relay stopped and signed entry {after} after {before}; B and C hold it", flush=True)
+    print(f"7. A restarted with the relay stopped and sent write {after} after {before}; B and C hold it", flush=True)

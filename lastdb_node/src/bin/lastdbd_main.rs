@@ -19,14 +19,13 @@ use tracing::Instrument;
 include!("lastdbd_sync.rs");
 
 fn spawn_background(
-    task: SyncTask,
     rt: &tokio::runtime::Runtime,
     host: &Arc<Host>,
     stop: &Arc<AtomicBool>,
 ) -> Vec<(&'static str, JoinHandle<()>)> {
     let _g = rt.enter();
     let (sh, ss) = (Arc::clone(host), Arc::clone(stop));
-    let sync = tokio::spawn(task.run(sh, ss).in_current_span());
+    let sync = tokio::spawn(Box::pin(log_sync::direct_r2::auto::run(sh, ss)).in_current_span());
     vec![
         (
             "ttl sweep",
@@ -119,16 +118,6 @@ fn finish_shutdown(
     Ok(())
 }
 
-/// A database that is behind what the relay kept catches up before anything is served.
-/// The work runs on a runtime thread: its futures are too deep for the stack of the main one.
-fn catch_up_at_start(rt: &tokio::runtime::Runtime, host: &Arc<Host>) -> Result<(), String> {
-    let host = Arc::clone(host);
-    let caught_up =
-        rt.spawn(async move { log_sync::catch_up_at_start(&host).await }.in_current_span());
-    rt.block_on(caught_up)
-        .map_err(|error| format!("the catch-up at start stopped: {error}"))
-}
-
 /// Close every store of a host that serves nothing. It gives the folder of each one.
 fn close_stores(rt: &tokio::runtime::Runtime, host: &Host) -> Result<Vec<PathBuf>, String> {
     let folders = host.store_folders();
@@ -173,38 +162,7 @@ fn combine_accept_errors(
     }
 }
 
-/// Open the stores and catch every database up, as often as a snapshot waits to move in.
-/// `None` when a closed store is still held and `main` runs the program again.
-fn open_caught_up(rt: &tokio::runtime::Runtime, home: &Path) -> Result<Option<Arc<Host>>, String> {
-    let mut host = boot(rt, home)?;
-    catch_up_at_start(rt, &host)?;
-    // A snapshot installed beside a store moves in before that store opens. Nothing is served
-    // yet, so nothing else holds a store: close every store, open them again, and adopt.
-    // A start that was told to stop leaves the snapshot where it waits: the next start moves
-    // it in.
-    while !shutdown::stop_requested() && lastdb_node::snapshot_move::take_waiting() {
-        let folders = close_stores(rt, &host)?;
-        drop(host);
-        // A store lets go of its files when its last handle drops. No store opens again, and
-        // no snapshot moves, while one is held: a new process holds none, so `main` runs the
-        // program again, and that start moves the snapshot in.
-        if !lastdb_node::snapshot_move::released(&folders) {
-            println!("lastdbd: a closed store is still held");
-            return if lastdb_node::soft_restart::request() {
-                Ok(None)
-            } else {
-                Err("a closed store is still held, and the node cannot restart in place".into())
-            };
-        }
-        println!("lastdbd: every store closed; the start opens them again");
-        host = boot(rt, home)?;
-        catch_up_at_start(rt, &host)?;
-    }
-    Ok(Some(host))
-}
-
 fn serve_node(
-    mode: SyncMode,
     rt: tokio::runtime::Runtime,
     home: &Path,
     sock_path: Option<PathBuf>,
@@ -213,9 +171,7 @@ fn serve_node(
     // Before a store opens: a start, or a restart in place, can take as long as a catch-up.
     let stop = Arc::new(AtomicBool::new(false));
     let signal_task = shutdown::take_stop_signals(&rt, &stop)?;
-    let Some((host, task)) = mode.open(&rt, home)? else {
-        return Ok(());
-    };
+    let host = open_home(&rt, home)?;
     if shutdown::stop_requested() {
         signal_task.abort();
         return lastdb_node::host::close_before_serving(&rt, home, &host);
@@ -244,7 +200,7 @@ fn serve_node(
     let server = UdsServer::new(Arc::clone(&host), rt.handle().clone(), pool.clone());
     let app_server = server.for_apps();
     let server = server.with_app_bindings(&app_server, Arc::clone(&stop));
-    let tasks = spawn_background(task, &rt, &host, &stop);
+    let tasks = spawn_background(&rt, &host, &stop);
     let app_pool = app_server.worker_pool();
     let _ = host.app_uds_workers.set(app_pool.clone());
     let app_snap = app_pool.snapshot();
@@ -304,7 +260,6 @@ fn run() -> Result<(), String> {
     if let Some(root) = cli.direct_r2_dev {
         return lastdb_node::exec::ephemeral_r2::run(&root);
     }
-    let mode = cli.selected_mode();
     let home = host::resolve_home(cli.data_dir)?;
     let mut runtime = tokio::runtime::Builder::new_multi_thread();
     #[cfg(target_os = "macos")]
@@ -330,7 +285,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("tokio runtime construction failed: {e}"))?;
     cloud::pin_environment_from_home(&home);
     lastdb_node::usage::spawn_daily_loop(home.clone());
-    serve_node(mode, rt, &home, cli.socket_path)
+    serve_node(rt, &home, cli.socket_path)
 }
 
 /// The updater reads both format bounds without opening a home or taking its lock.

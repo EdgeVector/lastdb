@@ -125,7 +125,7 @@ fn content_key(host: &Host, database: &Database) -> Result<Zeroizing<[u8; 32]>, 
 /// A hosted relay is named only after the saved connection is verified against this home's
 /// identity; a local development relay needs no saved connection.
 fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
-    if !host.is_local_dev_relay() {
+    if !crate::cloud::local_development_relay() {
         let account_id = AccountId::try_from(host.user_hash.clone())
             .map_err(|_| IssueError::unavailable("node account id is unavailable"))?;
         let creds = match load_verified_cloud_credentials(&host.home) {
@@ -156,25 +156,17 @@ fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
 
 /// The relay this node uses for `database`: its own relay for a database its seed derives;
 /// for a received one, the relay its registry row keeps, else the one its link names.
-/// Direct-R2 homes name the enrolled DEV admission origin (attachments + signing).
 fn database_relay(host: &Host, database: &Database) -> Option<String> {
     if matches!(database.keys, KeySource::SeedAndId) {
-        if host.direct_r2 {
-            if let Some(relay) = crate::cloud::local_owner_relay() {
-                return Some(relay);
-            }
-            return crate::cloud::load_verified_cloud_credentials(&host.home)
-                .ok()
-                .flatten()
-                .map(|creds| creds.api_url.trim_end_matches('/').to_owned());
+        if let Some(relay) = crate::cloud::local_owner_relay() {
+            return Some(relay);
         }
-        return host.relay_base_url();
+        return crate::cloud::load_verified_cloud_credentials(&host.home)
+            .ok()
+            .flatten()
+            .map(|creds| creds.api_url.trim_end_matches('/').to_owned());
     }
-    if let Some(url) = host
-        .relay_url_override
-        .clone()
-        .or_else(crate::cloud::explicit_relay_url)
-    {
+    if let Some(url) = crate::cloud::explicit_relay_url() {
         return Some(url);
     }
     let row = host.owned.row_of(&database.id)?;
@@ -183,7 +175,7 @@ fn database_relay(host: &Host, database: &Database) -> Option<String> {
     }
     match &row.read_key {
         owned::ReadKey::Given { link, .. } => open(link).ok().map(|opened| opened.0.relay.clone()),
-        owned::ReadKey::Derived => host.relay_base_url(),
+        owned::ReadKey::Derived => None,
     }
 }
 
@@ -195,17 +187,12 @@ pub(crate) fn issue(host: &Host, database: &Database) -> Result<String, IssueErr
         .map_err(|_| IssueError::unavailable("device id is unavailable"))?
         .to_hex();
     let content = content_key(host, database)?;
-    let owner_locator = if host.direct_r2 {
-        let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-        Some(cloud_log_storage::owner_locator(&seed))
-    } else {
-        None
-    };
+    let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let link = ShareLink {
         relay,
         database: database.id.clone(),
         owner,
-        owner_locator,
+        owner_locator: Some(cloud_log_storage::owner_locator(&seed)),
         stream,
         key_epoch: KEY_EPOCH,
         content_key: *content,

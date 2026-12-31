@@ -37,7 +37,7 @@ public repository. Wire contracts and design docs enter it only when approved fo
 The unsigned mutation log, proposal log, and snapshot path are retired.
 Read `docs/designs/relay-protocol.md` before
 changing sync, AcceptEntry, or relay code. Grants live only as signed chain
-entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
+entries; relays gate access from publisher-signed grant entries. The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
 `.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.
 
 ### Reference relay ceiling
@@ -59,16 +59,10 @@ when every proof in scope passed, and when the change touches no file of the pro
 The files in scope are one list, in job `scope` of the workflow. Rewrite or delete a
 proof there together with the protocol it proves.
 
-The cloud matches the local store. For a personal database the relay
+The cloud matches the local store. For a personal database the cloud
 holds the newest snapshot, the entries after its positions, and the files they name.
-After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
-sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb cloud
-sweep` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
-the new one, and at no other time. The proof (`scripts/operations/personal_proof_sweep.py`,
-step 23 of `personal_database_proof.py`, reference relay and DEV relay) fails when the
-relay holds a file that the newest snapshot and the entries after it do not name, and when
-the cloud is above the local store plus the stated allowance. Keep that invariant: a
-change that stores a file on the relay names it in an entry or in a snapshot manifest.
+LastDB Cloud, not the node, removes what a confirmed snapshot covers. A change that stores a
+file in the cloud names it in an entry or in a snapshot, or nothing can tell that it is in use.
 
 ## Code size limits (CI fails a PR that breaks them)
 
@@ -134,21 +128,17 @@ and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
-Every build holds Direct Sync and selects it on a fresh DEV home
-(no `--sync-mode r2` opt-in). An enrolled classic-relay home moves to Direct
-Sync by itself when its environment has a read origin: each node publishes a
-fresh snapshot of its local databases and keeps the relay copy unchanged
-(owner decision, 2026-12-27). `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
+Direct Sync is the only sync of every build and every environment, the relay of
+`lastdb dev` included (owner decision, 2026-12-31). A home that already holds data
+publishes it as the first snapshot when it enrolls. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Release
 builds hold Direct Sync so that one release can use either cloud storage
 (owner decision, 2026-12-27). Production has a read origin too, so a production
 home moves when it installs a release that names it (owner approval,
 2026-12-27). A moved home cannot run an older release. PR builds stay offline.
-Current clients no longer opt into classic hosted `log/streams` discovery
-(`x-lastdb-discovery: v1`); relay homes list with grant-admitted signed
-`log/streams`, and Direct Sync homes use the service-published discovery
-files (relay-removal phase 2c).
+Clients call no `log/*` route. Every home uses Direct Sync and finds streams
+through the service-published discovery files.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 
@@ -317,7 +307,7 @@ filter), `scripts/operations/app_contract_conformance.py` and
 `scripts/operations/app_contract_cases.py`. It runs every behavior on one real
 node with a sample app that those scripts define, after a start, a clean
 restart and a crash. The `shared-` behaviors need several nodes and a relay.
-Their case is `scripts/operations/shared_database_proof.py`, which the same
+Their case is `scripts/operations/app_contract_shared.py`, which the same
 script runs on a `reference_relay` built in the job. The nightly release and
 the stable smoke test run the one-node behaviors on the packaged bundle (a
 bundle has no relay). The upgrade proof runs them on the build that refuses
@@ -327,11 +317,7 @@ Rules:
 
 - LastDB CI does not install or run an app, and this repository holds no list
   of apps. An app proves itself on a released LastDB in its own repository.
-  No required job checks out an app repository. One checkout of an app
-  repository remains: job `shared_nodes` of
-  `.github/workflows/log-sync-proofs.yml` reads the People developer preset
-  for `lastdb dev up --preset org`. It proves the `lastdb dev` command, it
-  runs no People code, and it is still under review. Do not add another.
+  No job checks out an app repository.
 - Every behavior has exactly one case of the same id, and the check fails on
   a behavior without a case and on a case without a behavior.
 - Within one app API version a behavior is only added or made sharper. A case
@@ -370,7 +356,6 @@ service.
 
 This authorizes only:
 
-- `lastdb_ffi/src/bin/embedded_proof.rs`
 - `lastdb_ffi/src/bin/social_proof/`
 - `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
 - `scripts/operations/pairing_ffi_proof.py`
@@ -380,14 +365,11 @@ This authorizes only:
 - `.github/workflows/swift-sdk.yml` (XCFramework + SwiftPM build; see the Swift SDK extension below)
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
-Linux runner and runs both proofs. `embedded_proof`: one device writes a
-record, and a second device of the same identity is behind the relay's trim.
-In-process catch-up installs the snapshot, and the other device's record is
-readable. `social_proof`: a new node returns its recovery phrase, creates
+Linux runner and runs `social_proof`: a new node returns its recovery phrase, creates
 Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-setup-v1.json`), writes a photo and a post, and
 restores a fresh home from the phrase. An open with no relay writes no
 device id until `deviceId`, which stores `log-sync/device-id`; the restored
-home stores a different id. The phrase is never printed. Neither proof sleeps.
+home stores a different id. The phrase is never printed. The proof does not sleep.
 
 `pairing_proof` also builds that FFI binary and runs `pairing_ffi_proof.py`.
 A daemon exports. The FFI process imports, reads the personal database, and
@@ -442,7 +424,7 @@ streams. The signed entries come from the spool of accepted writes (each commit 
 entries of the other devices are applied through the store's last-writer stamp, with one head row for each stream in the store. The
 order value of an entry is the time of the commit; the later edit wins. The relay copy is the backup, and reading it is how a second
 device or a restore catches up. A home captures into the spool exactly when something sends it: keep it that way.
-A snapshot is the checkpoint: a restore installs the newest one and reads each stream after its position. A home that held data before it began to sync keeps a copy of its files as it starts, publishes that copy as its first snapshot, and sends no spool entry before that snapshot is named. The files are the store's own, already encrypted, and are never sealed again. No dual readers, feature flags, or migration paths.
+A snapshot is the checkpoint: a restore installs the newest one and reads each stream after its position. A home that held data before it began to sync publishes a snapshot of it first, and sends no spool entry before that snapshot is named. The files are the store's own, already encrypted, and are never sealed again. No dual readers, feature flags, or migration paths.
 
 The image already has Rust (`rust-toolchain.toml`, 1.96.1) and Node 22.
 `install` adds Ruby and the pinned

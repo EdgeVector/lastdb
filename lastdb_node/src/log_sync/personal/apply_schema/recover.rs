@@ -1,5 +1,5 @@
 //! Recover overwritten compatible record predecessors and lowered-window records
-//! across applied relay streams, the local spool, and the relay's verified snapshot.
+//! across the applied log, the local spool, and the verified snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -11,12 +11,12 @@ use mutation_log::{EntryHeader, EntryId, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange};
-use super::super::{cited, member_streams, Ctx};
+use super::super::{cited, Ctx};
 use super::recover_blob::MaterializedStream;
 use super::recover_select::{combine_with_snapshot, materialize_digest};
-use super::recover_snapshot::{collect_from_snapshot, has_snapshot_stream, SnapshotQuery};
-use super::recover_stream::{scan_stream_range, SnapshotCache};
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use super::recover_snapshot::{collect_from_snapshot, SnapshotQuery};
+use super::recover_stream::collect_from_log;
+use crate::log_sync::relay::RelayClient;
 
 const SPOOL_PAGE: u32 = relay_protocol::MAX_BATCH_U32;
 
@@ -55,7 +55,7 @@ pub(super) struct Candidate {
 
 /// Reconcile stored records of `schema_name` against `floor` and optional pruned
 /// `target`, recovering any compatible post-floor predecessors from already-applied
-/// relay streams, the relay's verified snapshot, and the local spool.
+/// log entries, the verified snapshot, and the local spool.
 pub(super) async fn reconcile_with_recovery(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -149,22 +149,14 @@ async fn collect_materialized(
     scope: &RecoveryScope<'_>,
     known_keys: &BTreeMap<String, KeyValue>,
 ) -> Result<(RecoveredRecords, BTreeMap<String, ReplayStamp>), String> {
-    let listed = member_streams::list(ctx, client).await?;
-    let has_snapshot = has_snapshot_stream(ctx, &listed.streams);
+    let log = ctx.log.ok_or("this turn does not read the log")?;
+    let snapshot = log.snapshot(&ctx.database_id, ctx.owner_key()).await?;
     let mut candidates = BTreeMap::new();
-    let used_snapshot = collect_from_relay(
-        ctx,
-        client,
-        scope,
-        &listed.streams,
-        has_snapshot,
-        &mut candidates,
-    )
-    .await?;
+    collect_from_log(ctx, scope, &log, snapshot.as_ref(), &mut candidates).await?;
     collect_from_spool(ctx, scope, &mut candidates).await?;
     let notices = super::recover_blob::Notices::extract(&mut candidates)?;
     name_proposers(ctx, &mut candidates).await?;
-    let (mut snap_entries, snap_tombstones) = if has_snapshot || used_snapshot {
+    let (mut snap_entries, snap_tombstones) = if let Some(snapshot) = &snapshot {
         let mut all_known_keys = known_keys.clone();
         for cand in candidates.values() {
             all_known_keys
@@ -178,7 +170,7 @@ async fn collect_materialized(
             filter_digests: scope.digests,
             known_keys: &all_known_keys,
         };
-        collect_from_snapshot(ctx, client, &listed.streams, &snap_query).await?
+        collect_from_snapshot(ctx, client, &log, snapshot, &snap_query).await?
     } else {
         (BTreeMap::new(), BTreeMap::new())
     };
@@ -227,50 +219,6 @@ async fn name_proposers(
         }
     }
     Ok(())
-}
-
-async fn collect_from_relay(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    scope: &RecoveryScope<'_>,
-    listed_streams: &[RelayStream],
-    has_snapshot: bool,
-    candidates: &mut BTreeMap<ReplayStamp, Candidate>,
-) -> Result<bool, String> {
-    let streams: Vec<&RelayStream> = listed_streams
-        .iter()
-        .filter(|s| {
-            !(s.is(&ctx.owner_hex, &ctx.creation_device_hex)
-                || s.is(&ctx.owner_hex, &ctx.snapshot_device_hex))
-        })
-        .collect();
-    let names: Vec<String> = streams.iter().map(|s| s.row()).collect();
-    let heads = ctx
-        .store
-        .mutation_manager()
-        .replay_stream_heads(&names)
-        .await
-        .map_err(|error| format!("the stream heads could not be read: {error}"))?;
-    let mut snapshots = SnapshotCache {
-        all_streams: listed_streams,
-        anchors: None,
-    };
-    if has_snapshot {
-        snapshots.ensure_loaded(ctx, client).await?;
-    }
-    let mut used_snapshot = false;
-    for (stream, head) in streams.iter().zip(heads) {
-        let Some(head) = head.filter(|held| held.seq > 0) else {
-            continue;
-        };
-        let (stream_candidates, stream_used_snap) =
-            scan_stream_range(ctx, client, scope, stream, &head, &mut snapshots).await?;
-        used_snapshot |= stream_used_snap;
-        for (stamp, cand) in stream_candidates {
-            merge_candidate(candidates, stamp, cand);
-        }
-    }
-    Ok(used_snapshot)
 }
 
 async fn collect_from_spool(

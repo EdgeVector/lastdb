@@ -197,47 +197,6 @@ fn validate_row(last: &str, path: &str, sealed: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Before relying exclusively on staged bytes, require a one-to-one
-/// correspondence with the files named by records in the same first cut.
-pub(super) fn verify_initial(
-    snapshot: &DatabaseSnapshot,
-    home: &RunHome,
-    root: &RunRoot,
-    rows: &[(String, super::LiveFileRef)],
-) -> Result<bool, String> {
-    const MISMATCH: &str = "the first snapshot's files differ from its live records";
-    let mut bases = std::collections::BTreeSet::new();
-    visit_rows(home, root, None, |path, sealed, _| {
-        if snapshot
-            .omitted
-            .get()
-            .is_some_and(|omitted| omitted.contains_key(path))
-        {
-            return Ok(());
-        }
-        let base =
-            crate::storage::file_chunks::parse_chunk_path(path).map_or(path, |(base, _)| base);
-        let i = rows
-            .binary_search_by(|(key, _)| key.as_str().cmp(base))
-            .map_err(|_| MISMATCH)?;
-        let marker = &rows[i].1.marker;
-        if crate::storage::file_chunks::is_chunk_path(path) {
-            // One sealed chunk row is at most one run value; the whole-file
-            // marker size is checked when the chunk map is well-formed.
-            if sealed.len() > MAX_RUN_VALUE_BYTES {
-                return Err(MISMATCH.into());
-            }
-        } else if sealed.len() as u64
-            != marker.size_bytes + disk_format::versions::ENVELOPE_OVERHEAD
-        {
-            return Err(MISMATCH.into());
-        }
-        bases.insert(base.to_owned());
-        Ok(())
-    })?;
-    Ok(bases.len() == rows.len())
-}
-
 /// Hold one publication across read budgets. A yielding page may have
 /// consumed only tombstones, so resume at the cursor's last examined key.
 fn visit_rows(

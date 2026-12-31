@@ -25,12 +25,6 @@ path = "src/bin/lastdb.rs"
 [[bin]]
 bench = false
 test = false
-name = "log_sync_relay_timeout_probe"
-path = "src/bin/log_sync_relay_timeout_probe.rs"
-
-[[bin]]
-bench = false
-test = false
 name = "direct_r2_restore_proof"
 path = "src/bin/direct_r2_restore_proof.rs"
 required-features = ["direct-r2-dev"]

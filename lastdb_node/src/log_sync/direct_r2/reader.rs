@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cloud_log_storage::{
@@ -24,6 +25,7 @@ use crate::log_sync::personal::{incoming, Ctx};
 
 mod ahead;
 mod attachments;
+pub(in crate::log_sync) mod history;
 pub(in crate::log_sync) mod snapshot;
 mod stretch;
 
@@ -145,8 +147,9 @@ pub(in crate::log_sync) fn save_progress(
     Ok(())
 }
 
-/// Apply the next files of one writer, until its end or for one [`Stretch`]. The next files are
-/// fetched while the ones before them are applied. A blocked file keeps its cursor.
+/// Apply the next files of one writer, until its end or for one [`Stretch`] and what arrived in
+/// it. The next files are fetched while the ones before them are applied. A blocked file keeps its
+/// cursor.
 ///
 /// # Errors
 /// Refuses transport and verification failures. The files before the failure stay applied.
@@ -160,10 +163,7 @@ async fn read_stream(
     let mut stretch = Stretch::new(ctx);
     let mut at = ahead.start();
     let mut read = 0;
-    while stretch.goes_on().await {
-        let Some(first) = ahead.next().await? else {
-            break;
-        };
+    while let Some(first) = ahead.next_in(&mut stretch).await? {
         let (mut files, mut entries, mut damaged) = (Vec::new(), 0, false);
         let mut checked = incoming::Checked::default();
         let mut next = Some(first);
@@ -261,6 +261,14 @@ pub(in crate::log_sync) async fn read_pass(
         reads: Vec::new(),
         moved: false,
         failed: None,
+    };
+    let ctx = &Ctx {
+        host: ctx.host,
+        target: Arc::clone(&ctx.target),
+        log: Some(history::Log {
+            source: *source,
+            roster,
+        }),
     };
     let attachments = Attachments::new(ctx, source.attachment_relay);
     let (mut here, mut unknown) = (false, false);

@@ -92,6 +92,7 @@ pub(super) async fn capture(
     let ctx = Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, entry)?),
+        log: None,
     };
     if roster.creation_id != ctx.creation_entry_id.to_hex()
         || progress.creation_id != roster.creation_id
@@ -118,7 +119,11 @@ pub(super) async fn capture(
     let generation = progress.generation.clone();
     let roster_revision = roster.revision;
     let (cut, manifest, links) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let live = if links { cut.live_file_refs()? } else { None };
+        let live = if links {
+            Some(cut.live_file_refs()?)
+        } else {
+            None
+        };
         let (files, linked) = if links {
             let named = live.as_ref().is_some_and(|files| !files.is_empty());
             snapshot_manifest::cloud_inventory(&cut, named)?

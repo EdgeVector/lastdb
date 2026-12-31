@@ -10,7 +10,6 @@ use lastdb_model::kind_partition::exact_prefix_bounds;
 use lastdb_model::record_space::RECORD_PREFIX;
 use lastdb_model::record_value::{FileMarker, StoredRecord};
 use laststore::disk_run::home::{ReadBudget, RunHome, RunRead, RunRoot};
-use std::path::PathBuf;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -30,8 +29,6 @@ pub struct LiveFileRef {
     pub revision: String,
     pub marker: FileMarker,
     pub stamp: Option<metadata::ReplayStamp>,
-    /// Local-only source captured with this exact file version on initial enrollment.
-    pub original: Option<PathBuf>,
 }
 
 impl LiveFileRef {
@@ -122,15 +119,6 @@ impl DatabaseSnapshot {
         Ok(())
     }
 
-    /// A recut can include the missing status in its records while replacing
-    /// the initial spool. Emit each notice once for that exact pinned revision.
-    pub fn initial_missing(&self) -> Result<Vec<LiveFileRef>, String> {
-        if self.initial_cas.is_none() {
-            return Err("missing file notifications require an initial cut".into());
-        }
-        self.missing_file_refs()
-    }
-
     /// Records with a missing notice can still have a local source on
     /// another device. Keep these separate from the published file index.
     pub fn missing_file_refs(&self) -> Result<Vec<LiveFileRef>, String> {
@@ -148,11 +136,9 @@ impl DatabaseSnapshot {
         self.references(rows)
     }
 
-    /// Sorted by native file key. A preserved first snapshot returns None
-    /// only after checking that its resident sealed rows are complete.
-    /// On a synced cut every returned path needs a verified source, including
+    /// Sorted by native file key. Every returned path needs a verified source, including
     /// paths with no local file row or signed write.
-    pub fn live_file_refs(&self) -> Result<Option<Vec<LiveFileRef>>, String> {
+    pub fn live_file_refs(&self) -> Result<Vec<LiveFileRef>, String> {
         let (home, root) = &self.record_view;
         let mut rows = live_rows(home, root)?;
         // Keep any intact local bytes on another replica. A missing notice
@@ -164,14 +150,7 @@ impl DatabaseSnapshot {
                 .collect()
         });
         rows.retain(|(_, item)| !item.marker.missing);
-        if let Some((files, pinned)) = &self.initial_cas {
-            if super::file_rows::verify_initial(self, files, pinned, &rows)? {
-                return Ok(None);
-            }
-            // Never invent a source for an unstaged link. Publication must
-            // resolve it or issue a conditional update and take a new cut.
-        }
-        Ok(Some(self.references(rows)?))
+        self.references(rows)
     }
 
     fn references(&self, rows: Vec<(String, LiveFileRef)>) -> Result<Vec<LiveFileRef>, String> {
@@ -181,18 +160,8 @@ impl DatabaseSnapshot {
         }
         rows.into_iter()
             .zip(stamps)
-            .map(|((path, mut item), stamp)| {
+            .map(|((_, mut item), stamp)| {
                 item.stamp = stamp;
-                if let Some(entry) = self.originals.get(&path) {
-                    let original = PathBuf::from(&entry.path);
-                    if !original.is_absolute()
-                        || entry.blob_id != item.marker.sha256
-                        || entry.size_bytes != item.marker.size_bytes
-                    {
-                        return Err("the preserved original differs from its file marker".into());
-                    }
-                    item.original = Some(original);
-                }
                 Ok(item)
             })
             .collect()
@@ -302,7 +271,6 @@ fn live_rows(home: &RunHome, root: &RunRoot) -> Result<Vec<(String, LiveFileRef)
                     revision,
                     space,
                     stamp: None,
-                    original: None,
                 },
             ));
             Ok(false)

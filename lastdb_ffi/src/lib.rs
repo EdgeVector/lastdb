@@ -120,16 +120,6 @@ impl Node {
     pub fn list(&self, namespace: &str) -> Result<Vec<String>, FfiError> {
         self.inner.list(namespace).map_err(FfiError::node)
     }
-
-    /// Close the store, open it again, and replay from the relay. Embedded
-    /// builds only. This does not replace the process.
-    ///
-    /// # Errors
-    ///
-    /// This build is not embedded, or the store could not be reopened.
-    pub fn catch_up_in_process(&self) -> Result<(), FfiError> {
-        self.inner.catch_up_in_process().map_err(FfiError::node)
-    }
 }
 
 /// Open with a seed the host stored. A separate export so the constructor
@@ -156,47 +146,5 @@ impl Node {
         let inner = lastdb_node::embedded::Node::open_with_seed(data_dir, relay_url, seed)
             .map_err(FfiError::node)?;
         Ok(Arc::new(Self { inner }))
-    }
-}
-
-impl Node {
-    /// Leave the behind mark without re-exec. The proof calls this. It is not
-    /// part of the UniFFI surface.
-    ///
-    /// # Errors
-    ///
-    /// This build is not embedded, or the node is closed.
-    pub fn force_fall_behind(&self) -> Result<(), FfiError> {
-        self.inner.force_fall_behind().map_err(FfiError::node)
-    }
-
-    /// Restore a second device of this home from `relay_url` into `destination`.
-    /// The proof calls this. It is not part of the UniFFI surface.
-    ///
-    /// # Errors
-    ///
-    /// This build is not embedded, or the relay holds nothing to restore.
-    #[cfg(feature = "embedded")]
-    pub fn restore_peer(
-        &self,
-        destination: &std::path::Path,
-        relay_url: &str,
-    ) -> Result<(), FfiError> {
-        self.inner
-            .restore_peer(destination, relay_url)
-            .map_err(FfiError::node)
-    }
-
-    /// Publish a snapshot and sweep the log it covers. The proof calls this.
-    /// It is not part of the UniFFI surface.
-    ///
-    /// # Errors
-    ///
-    /// This build is not embedded, or the sweep did not finish.
-    #[cfg(feature = "embedded")]
-    pub fn publish_snapshot_and_sweep(&self) -> Result<(), FfiError> {
-        self.inner
-            .publish_snapshot_and_sweep()
-            .map_err(FfiError::node)
     }
 }

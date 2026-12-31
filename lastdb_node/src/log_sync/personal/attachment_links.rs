@@ -18,28 +18,6 @@ fn file(data: &Path) -> PathBuf {
         .join("attachment-index-v2")
 }
 
-/// A restore or an applied entry can leave a file entirely on the relay.
-/// A later settings change must never make an empty native store authoritative.
-pub(super) fn require_support(ctx: &Ctx<'_>, named: bool) -> Result<(), String> {
-    if named {
-        return Ok(());
-    }
-    let home = &ctx.host.home;
-    let db = &ctx.database_id;
-    let data = crate::host::owned::Tables::data_dir(home, db);
-    let path = data.join(disk_format::layout::HOME_FORMAT_FILE);
-    let bytes = disk::read_file_limited(&path, disk_format::versions::HOME_MARKER_MAX_BYTES, false)
-        .map_err(|_| INVALID)?
-        .ok_or(INVALID)?;
-    let marker = disk_format::versions::read_home_marker(&bytes).ok_or(INVALID)?;
-    if marker.min_reader >= disk_format::versions::DEFERRED_FILE_MIN_READER {
-        return Err(
-            "the configured relay does not support this home's attachment references".into(),
-        );
-    }
-    Ok(())
-}
-
 pub(super) fn protect(data: &Path) -> Result<(), String> {
     fold_db::storage::disk_pack::require_deferred_file_reader(data)
         .map_err(|e| format!("cannot protect attachment references: {e}"))
@@ -182,7 +160,6 @@ pub(super) async fn complete(
     local: Vec<Row>,
     previous: Vec<Row>,
     inventory: crate::log_sync::blob_transfer::FileInventory,
-    head: Option<&mutation_log::SnapshotBody>,
 ) -> Result<Vec<Row>, String> {
     let home = ctx.host.home.clone();
     let db = ctx.database_id.clone();
@@ -266,7 +243,7 @@ pub(super) async fn complete(
     })
     .await
     .map_err(|_| "attachment lookup stopped".to_owned())??;
-    super::attachment_repair::finish(ctx, client, rows, missing, inventory, head).await
+    super::attachment_repair::finish(ctx, client, rows, missing, inventory).await
 }
 
 /// Bind the authenticated file to the exact write before advancing replay.

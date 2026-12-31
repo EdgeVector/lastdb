@@ -77,7 +77,7 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+    /// The node is closed or has no cloud connection.
     /// Being offline is not an error.
     pub fn sync(&self, budget_ms: u64) -> Result<SyncReport, FfiError> {
         self.inner

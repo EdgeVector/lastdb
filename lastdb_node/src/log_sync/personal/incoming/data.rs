@@ -6,7 +6,6 @@ use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener};
 use super::super::body::{self, Change};
 use super::super::{apply, Ctx};
 use super::file::{self, invalid_file_reason};
-use super::gap::ReadFailure;
 use super::{pause, Cursor};
 use crate::log_sync::relay::RelayClient;
 use crate::profile::private_fs as disk;
@@ -16,10 +15,7 @@ pub(super) enum DataStep {
     Applied,
     /// The stream was paused.
     Stopped,
-    /// The stream was deferred until the next turn (e.g. `MissingBlob`).
-    Deferred,
-    /// The entry waits on state not held yet (such as an owner schema); stop this
-    /// cursor and allow another listing pass in this turn.
+    /// The entry waits on state not held yet, such as an owner schema or a member's file.
     Wait,
     /// The sealed content is of a kind this build does not know.
     NotUnderstood(String),
@@ -87,7 +83,7 @@ pub(super) async fn apply_data(
     (header, data, proposer): (&EntryHeader, &DataBody, Option<NodeKey>),
     next: &ReplayStreamHead,
     (rows, earlier_paused): (&[LogRow], bool),
-) -> Result<DataStep, ReadFailure> {
+) -> Result<DataStep, String> {
     let (mut change, retain_frame) =
         match open_direct_change(ctx, cursor, header, data, proposer).await? {
             Opened::Change(change, retain_frame) => (change, retain_frame),
@@ -125,8 +121,7 @@ pub(super) async fn apply_data(
                 seq = header.seq,
                 "deferring member stream whose record file is not yet available on the relay"
             );
-            cursor.reader.stop();
-            return Ok(DataStep::Deferred);
+            return Ok(DataStep::Wait);
         }
     };
     let chunks = super::chunked_fetch::paths(ctx, &change);

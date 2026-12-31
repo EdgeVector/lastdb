@@ -66,7 +66,6 @@ DIRS = (
     "lastdb_node/src",
     "lastdb_ffi/src",
     "reference_relay/src",
-    "relay_probe/src",
     "lastdb_app_client/src",
     "lastdb_app_client/examples",
     "app_identity_crypto/src",
@@ -102,24 +101,12 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
         "profile/dev endpoint config JSON is local file shape, not a socket DTO",
     ),
     (
-        "reference_relay/src/segment.rs",
-        "on-disk StoredLogItem segment markers quarantine shape, not relay_protocol wire",
-    ),
-    (
         "reference_relay/src/store.rs",
         "on-disk blob meta / floor JSON readers outside typed log items",
     ),
     (
         "reference_relay/src/blob_store.rs",
         "on-disk blob metadata JSON, not relay_protocol request bodies",
-    ),
-    (
-        "reference_relay/src/bin/entry_audit",
-        "offline disk audit report JSON for operators, not live wire DTOs",
-    ),
-    (
-        "relay_probe/src",
-        "CI probe report JSON and append_values quarantine for malformed entries",
     ),
     (
         "app_identity_crypto/src/lib.rs",

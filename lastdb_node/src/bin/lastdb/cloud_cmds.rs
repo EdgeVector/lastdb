@@ -104,7 +104,7 @@ pub(super) fn backup_command(
             let expanded = data_dir
                 .map(lastdb_node::profile::paths::expand_tilde_path)
                 .transpose()?;
-            restore::run(expanded.as_deref(), args)
+            restore::run(expanded.as_deref(), &args)
         }
     }
 }

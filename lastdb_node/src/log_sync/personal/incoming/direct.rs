@@ -9,16 +9,13 @@ use super::merge::{apply_batch, batchable, BatchOutcome};
 use super::{apply_entry, Applied, Checked, Cursor};
 use crate::log_sync::personal::Ctx;
 use crate::log_sync::relay::RelayClient;
-use crate::log_sync::stream_reader::StreamReader;
 
 /// Apply consecutive files of one writer, and return how many of them are now in the native store
 /// completely. Only the suffix that is not committed yet is applied. A blocked entry ends the
 /// run: its file and the later ones are not counted.
 ///
-/// `client` is the enrolled DEV relay used for B2 attachment traffic. Direct
-/// homes keep [`crate::host::Host::relay_base_url`] at `None`, so callers pass
-/// the explicit attachment relay URL rather than discovering it from the host. `checked` holds
-/// the attachments of these files that this relay said it holds.
+/// `client` calls the relay that holds the attachments. `checked` holds the attachments of
+/// these files that this relay said it holds.
 pub(in crate::log_sync) async fn apply_direct_files(
     ctx: &Ctx<'_>,
     client: &RelayClient,
@@ -54,16 +51,15 @@ pub(in crate::log_sync) async fn apply_direct_files(
         return Ok(ends.len());
     }
     let mut cursor = Cursor {
-        // This reader only supplies the stream identity. It is not used for fetching.
-        reader: StreamReader::new(&writer, &stream, 1, Some(0)),
+        writer,
+        device: stream,
         name,
         head,
-        spooled: None,
         checked,
     };
     // Independent R2 files have no global ordering. A declaration may be in
     // a different stream's next file. Defer missing schemas without consuming
-    // the file, just as when an earlier stream is waiting in a relay pass.
+    // the file.
     let mut applied = Applied {
         paused_earlier: true,
         ..Applied::default()

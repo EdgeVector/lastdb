@@ -68,20 +68,15 @@ fn read_local(
 
 async fn local(ctx: &Ctx<'_>, pending: Unavailable) -> Result<(Unavailable, Local), String> {
     let item = &pending.item;
-    // The preserved first snapshot may predate edits to this record. Use
-    // only its own local catalog and verify the exact bytes against the cut.
-    let original = if let Some(path) = &item.original {
-        Some(path.clone())
-    } else {
-        let schema = attachment_missing::schema(ctx, item)?;
-        ctx.store
-            .record_file_view(&schema, &item.key)
-            .await
-            .map_err(|_| LOCAL)?
-            .filter(|v| v.path == item.path && v.marker == item.marker)
-            .ok_or(RECUT)?
-            .linked
-    };
+    let schema = attachment_missing::schema(ctx, item)?;
+    let original = ctx
+        .store
+        .record_file_view(&schema, &item.key)
+        .await
+        .map_err(|_| LOCAL)?
+        .filter(|v| v.path == item.path && v.marker == item.marker)
+        .ok_or(RECUT)?
+        .linked;
     let root = snapshot_state::dir(&ctx.host.home, &ctx.database_id);
     let db = ctx.database_id.clone();
     let key = Zeroizing::new(*ctx.sealer.content_key());
@@ -158,7 +153,6 @@ pub(super) async fn finish(
     mut rows: Vec<Row>,
     missing: Vec<Unavailable>,
     mut inventory: FileInventory,
-    head: Option<&mutation_log::SnapshotBody>,
 ) -> Result<Vec<Row>, String> {
     let mut sources: BTreeMap<_, _> = rows
         .iter()
@@ -190,11 +184,6 @@ pub(super) async fn finish(
                 if let Some(row) = present(ctx, client, &pending).await? {
                     rows.push(row);
                     continue;
-                }
-                let streams = super::list_streams(ctx, client).await?.unwrap_or_default();
-                let current = super::snapshot_entry::snapshot_head(ctx, client, &streams).await?;
-                if current.as_ref().map(|(_, body)| body) != head {
-                    return Err(RECUT.into());
                 }
                 if !client.uses_named_files() {
                     return Err("missing attachments need a relay with file references".into());

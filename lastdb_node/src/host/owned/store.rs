@@ -46,10 +46,6 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, [u8; 32]) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
-        // Direct-R2 may create additional owned databases; joining a share stays relay-only.
-        if !host.direct_r2 {
-            host.require_relay_database_management()?;
-        }
         validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
@@ -83,12 +79,8 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
-        if host.direct_r2 {
-            if !opened.is_direct_r2() {
-                return Err(OwnedError::ClassicShareOnDirectR2);
-            }
-        } else {
-            host.require_relay_database_management()?;
+        if !opened.is_direct_r2() {
+            return Err(OwnedError::LinkWithoutLocator);
         }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {
@@ -126,17 +118,6 @@ impl Tables {
         }
         if let Some(existing) = state.rows.iter().find(|row| row.id == id) {
             return match &existing.read_key {
-                ReadKey::Given {
-                    key: existing_key,
-                    owner: existing_owner,
-                    link,
-                } if existing_key == &key_hex
-                    && existing_owner == owner
-                    && opened.is_direct_r2()
-                    && !names_direct_files(link) =>
-                {
-                    Err(OwnedError::HeldFromRelay)
-                }
                 ReadKey::Given {
                     key: existing_key,
                     owner: existing_owner,
@@ -227,10 +208,6 @@ impl Tables {
         host.databases.insert(database);
         Ok(entry)
     }
-}
-
-fn names_direct_files(link: &str) -> bool {
-    crate::share_link::open(link).is_ok_and(|held| held.is_direct_r2())
 }
 
 pub(super) fn content_keys(node_seed: &[u8; 32], id: &str) -> Result<E2eKeys, String> {

@@ -2,22 +2,18 @@
 //! never authority to open a store. Restore still verifies each signed creation.
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use fold_db::crypto::unified::{derive, open, seal};
-use mutation_log::{NodeKey, StreamId};
+use fold_db::crypto::unified::{derive, open};
+use mutation_log::NodeKey;
 use relay_protocol::{
     AccountDatabase, AccountDatabases, AccountDatabasesRequest, ACCOUNT_NAME_KEY, ACCOUNT_PAGE,
 };
-use zeroize::Zeroizing;
 
-use super::recovery_inventory::Inventory;
-use super::Ctx;
 use crate::log_sync::relay::RelayClient;
 
 fn client(base: &str, seed: &[u8; 32]) -> Result<RelayClient, String> {
     let key = SigningKey::from_bytes(seed);
     let signer = NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex();
-    // Account requests have no stream. Never create a device id just to list.
-    RelayClient::new(base, key, signer, &StreamId::from_bytes([0; 32]))
+    RelayClient::new(base, key, signer)
 }
 
 fn request(id: &str, action: &str) -> AccountDatabasesRequest {
@@ -35,27 +31,6 @@ fn name(seed: &[u8; 32], row: &AccountDatabase) -> Option<String> {
     let bytes = URL_SAFE_NO_PAD.decode(&row.sealed_name).ok()?;
     let text = String::from_utf8(open(&key, id, &bytes).ok()?).ok()?;
     crate::profile::valid_database_name(&text).then_some(text)
-}
-
-// A lost label cannot hold up a backup. The creation already registers the id.
-// The same owner may publish the label from either the log or snapshot path.
-pub(super) async fn label(ctx: &Ctx<'_>, client: &RelayClient) {
-    if ctx.node_hex != ctx.owner_hex || ctx.database_id == ctx.host.owned.default_id() {
-        return;
-    }
-    let Some(name) = ctx.host.owned.row_of(&ctx.database_id).and_then(|r| r.name) else {
-        return;
-    };
-    let seed = Zeroizing::new(ctx.identity.signing_key.to_bytes());
-    let id = ctx.database_id.as_bytes();
-    let key = derive(seed.as_ref(), ACCOUNT_NAME_KEY, id);
-    if let Ok(bytes) = seal(&key, id, name.as_bytes()) {
-        let mut req = request(&ctx.database_id, "label");
-        req.sealed_name = URL_SAFE_NO_PAD.encode(bytes);
-        if client.call::<AccountDatabases>(&req).await.is_err() {
-            tracing::warn!("cloud label unavailable, recovery can use the database id");
-        }
-    }
 }
 
 async fn pages(base: &str, seed: &[u8; 32]) -> Result<Option<Vec<AccountDatabase>>, String> {
@@ -91,32 +66,6 @@ async fn pages(base: &str, seed: &[u8; 32]) -> Result<Option<Vec<AccountDatabase
     }
 }
 
-pub(super) struct Directory {
-    pub(super) personal: bool,
-    pub(super) siblings: Inventory,
-}
-
-pub(super) async fn discover(base: &str, seed: &[u8; 32]) -> Result<Option<Directory>, String> {
-    let Some(rows) = pages(base, seed).await? else {
-        return Ok(None);
-    };
-    let default = crate::personal_identity::database_id(seed);
-    let personal = rows
-        .iter()
-        .any(|row| row.state == "active" && row.database_id == default);
-    let mut result = Inventory::new();
-    for row in rows {
-        if row.state == "active" && row.database_id != default {
-            let label = name(seed, &row).unwrap_or_else(|| row.database_id.clone());
-            result.insert(row.database_id, label);
-        }
-    }
-    Ok(Some(Directory {
-        personal,
-        siblings: result,
-    }))
-}
-
 /// List the connected owner's backups or change one deletion request.
 /// # Errors
 /// Refuses an invalid id, another owner's database or an unsupported relay.
@@ -127,11 +76,6 @@ pub async fn account_databases(
     change: Option<(&str, bool)>,
 ) -> Result<Vec<(AccountDatabase, Option<String>)>, String> {
     let rows = if let Some((id, delete)) = change {
-        if delete
-            && !matches!(home.join(crate::host::R2_MODE).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-        {
-            return Err("cannot schedule cloud deletion from a direct R2 home".into());
-        }
         let req = request(id, if delete { "delete" } else { "cancel" });
         req.check()
             .map_err(|_| "expected a full lowercase database id")?;

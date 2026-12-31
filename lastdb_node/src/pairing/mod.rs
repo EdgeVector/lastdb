@@ -11,8 +11,8 @@
 //! with their received read keys into one mailbox object. The object is sealed
 //! to the new device's one-time X25519 key and bound to that device's mailbox
 //! address and the code's expiry. The new device opens it in core, confirms the
-//! node fingerprint, writes its registry in its own home format and a fresh
-//! stream device id, and deletes the one-time key and the mailbox object.
+//! node fingerprint, copies the databases the owner published (`restore`), writes
+//! its registry in its own home format and a fresh stream device id, and deletes the one-time key and the mailbox object.
 //!
 //! `lastdb pair qr` is the shipping path: the owner's node shows a QR code, and
 //! a phone scans it (see [`qr`]); neither side needs a flag. The QR code is a
@@ -39,6 +39,7 @@ mod code;
 mod export;
 mod import;
 pub mod qr;
+mod restore;
 mod transfer;
 
 use crate::mailbox::MailboxError;

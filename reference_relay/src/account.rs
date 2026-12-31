@@ -38,13 +38,9 @@ pub(crate) async fn databases(
     }
     let more = ids.len() > ACCOUNT_PAGE;
     let mut databases = Vec::new();
+    let accounts = state.store.root().join("accounts");
     for database_id in ids.into_iter().take(ACCOUNT_PAGE) {
-        let path = state
-            .store
-            .root()
-            .join("logs")
-            .join(&database_id)
-            .join("account.json");
+        let path = accounts.join(format!("{database_id}.json"));
         let mut row: AccountDatabase = match fs::read(&path).await {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| storage())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => AccountDatabase {

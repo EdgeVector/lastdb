@@ -22,12 +22,9 @@ fn prepare_stop_state(host: &Host, detail: &str) -> PrepareStopReply {
     let all_drained = host.databases.all().iter().all(|database| {
         let status = database.store.db_ops().native_runtime().accepted_status();
         status.acked >= status.head
-    }) && (!host.direct_r2 || crate::log_sync::direct_r2::all_published(host));
-    let unenrolled = host.direct_r2 && crate::log_sync::direct_r2::auto::unenrolled(&host.home);
-    let cloud = if unenrolled
-        || !crate::cloud::sync_enabled(&host.home)
-        || (!host.direct_r2 && !crate::log_sync::has_any_relay(host))
-    {
+    }) && crate::log_sync::direct_r2::all_published(host);
+    let unenrolled = crate::log_sync::direct_r2::auto::unenrolled(&host.home);
+    let cloud = if unenrolled || !crate::cloud::sync_enabled(&host.home) {
         "off"
     } else if acked >= head && all_drained {
         "current"
@@ -165,10 +162,8 @@ async fn upload_spool(host: &Host, left: std::time::Duration) -> (String, bool) 
                 );
             }
         };
-        // With no relay or a permanent refusal the send fails the same way every time.
-        let final_try = tried == UPLOAD_TRIES
-            || (!host.direct_r2 && !crate::log_sync::has_any_relay(host))
-            || is_permanent_upload_error(&error);
+        // With a permanent refusal the send fails the same way every time.
+        let final_try = tried == UPLOAD_TRIES || is_permanent_upload_error(&error);
         if final_try || end.saturating_duration_since(Instant::now()) <= wait {
             return (error, false);
         }

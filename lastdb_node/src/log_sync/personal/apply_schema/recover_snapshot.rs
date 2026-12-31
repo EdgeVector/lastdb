@@ -12,12 +12,12 @@ use zeroize::Zeroizing;
 
 use super::super::apply::failed;
 use super::super::attachment_index::{Position, Row};
-use super::super::snapshot_entry::SnapshotStream;
+use super::super::direct_snapshot::SelectedSnapshot;
 use super::super::snapshot_manifest as manifest;
-use super::super::snapshot_restore::install_database_snapshot;
 use super::super::{attachment_cache, attachment_links, files, Ctx};
 use super::recover::RecoveredRecords;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use crate::log_sync::direct_r2::reader::history::Log;
+use crate::log_sync::relay::RelayClient;
 
 const TEMP_SNAP_PREFIX: &str = "recover-snap-";
 
@@ -31,26 +31,15 @@ pub(super) struct SnapshotQuery<'a> {
     pub(super) known_keys: &'a BTreeMap<String, KeyValue>,
 }
 
-pub(super) fn has_snapshot_stream(ctx: &Ctx<'_>, streams: &[RelayStream]) -> bool {
-    let snap_stream = SnapshotStream::from_ctx(ctx);
-    streams
-        .iter()
-        .any(|s| s.is(snap_stream.node_hex, snap_stream.device_hex) && s.head_seq > 0)
-}
-
-/// Download and open the relay's verified snapshot in a disposable staging directory
-/// when a snapshot exists on `streams`, extracting compatible records and tombstones in
+/// Download and open the verified `snapshot` in a disposable staging directory, extracting compatible records and tombstones in
 /// `query.bounds` before shutting down and removing the temporary directory.
 pub(super) async fn collect_from_snapshot(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    streams: &[RelayStream],
+    log: &Log<'_>,
+    snapshot: &SelectedSnapshot,
     query: &SnapshotQuery<'_>,
 ) -> Result<SnapshotReplayData, String> {
-    if !has_snapshot_stream(ctx, streams) {
-        return Ok((BTreeMap::new(), BTreeMap::new()));
-    }
-    let snap_stream = SnapshotStream::from_ctx(ctx);
     let incoming_dir = ctx
         .host
         .home
@@ -63,7 +52,7 @@ pub(super) async fn collect_from_snapshot(
         uuid::Uuid::new_v4().simple()
     ));
     let temp_data = temp_root.join(disk_format::layout::DATABASE_DATA_DIR);
-    let result = read_temp_snapshot(ctx, client, streams, &snap_stream, &temp_data, query).await;
+    let result = read_temp_snapshot(ctx, client, log, snapshot, &temp_data, query).await;
     let _ = manifest::remove_tree(&temp_root);
     result
 }
@@ -71,17 +60,12 @@ pub(super) async fn collect_from_snapshot(
 async fn read_temp_snapshot(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    streams: &[RelayStream],
-    snap_stream: &SnapshotStream<'_>,
+    log: &Log<'_>,
+    snapshot: &SelectedSnapshot,
     temp_data: &Path,
     query: &SnapshotQuery<'_>,
 ) -> Result<SnapshotReplayData, String> {
-    if install_database_snapshot(temp_data, snap_stream, client, streams)
-        .await?
-        .is_none()
-    {
-        return Ok((BTreeMap::new(), BTreeMap::new()));
-    }
+    log.stage(&ctx.database_id, snapshot, temp_data).await?;
     // This private temporary store carries the verified file index from
     // the same signed snapshot. Only selected record versions survive it.
     let index = if client.uses_named_files() {

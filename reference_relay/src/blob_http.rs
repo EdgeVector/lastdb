@@ -2,15 +2,12 @@
 //! stand-in (`presign::BLOB_UPLOAD_PATH`, `presign::BLOB_BYTES_PATH`), not protocol routes. Bodies
 //! move in chunks, so the relay's memory does not grow with the size of the blob.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures::stream::BoxStream;
-use futures::StreamExt;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -23,10 +20,6 @@ use crate::store::now_ms;
 
 /// Bytes read from disk per chunk of a download.
 const CHUNK_BYTES: usize = 64 * 1024;
-
-/// The smallest upload that `--upload-bytes-per-second` and `--upload-stall-after` apply to, and
-/// the smallest download that `--download-bytes-per-second` applies to.
-const PROOF_MIN_BYTES: u64 = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,72 +41,17 @@ pub(crate) async fn blob_upload(
     let checksum = headers
         .get(relay_protocol::CHECKSUM_SHA256_HEADER)
         .and_then(|value| value.to_str().ok());
-    let chunks = upload_chunks(&state, &headers, body).await?;
     state
         .store
-        .stage_put(&state.blob_lock, &database_id, &token, checksum, chunks)
+        .stage_put(
+            &state.blob_lock,
+            &database_id,
+            &token,
+            checksum,
+            body.into_data_stream(),
+        )
         .await?;
     Ok(StatusCode::OK)
-}
-
-/// The chunks of an upload body, with the slow or broken uplink that a proof asked for.
-pub(crate) async fn upload_chunks(
-    state: &AppState,
-    headers: &HeaderMap,
-    body: Body,
-) -> ApiResult<BoxStream<'static, Result<Bytes, axum::Error>>> {
-    let large = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|length| length >= PROOF_MIN_BYTES);
-    // The first `upload_slow_connections` large uploads (every one when it is not set) are read
-    // at `upload_bytes_per_second`.
-    let rate = state.upload_bytes_per_second.filter(|_| {
-        large
-            && state
-                .upload_slow_connections
-                .is_none_or(|slow| state.uploads_seen.fetch_add(1, Ordering::SeqCst) < slow)
-    });
-    let stall_after = state.upload_stall_after.filter(|_| large);
-    let mut close_after = None;
-    match state.upload_fault.as_deref() {
-        Some("400") if large => {
-            let mut body = body.into_data_stream();
-            while body.next().await.is_some() {}
-            return Err(crate::error::ApiError::invalid(error_fields::BLOB_ID));
-        }
-        Some("close-once") if large && !state.upload_fault_done.swap(true, Ordering::SeqCst) => {
-            close_after = Some(PROOF_MIN_BYTES / 2);
-        }
-        _ => {}
-    }
-    let mut seen = 0u64;
-    let chunks = body.into_data_stream().then(move |chunk| {
-        let len = chunk.as_ref().map_or(0, |bytes| bytes.len() as u64);
-        if close_after.is_some_and(|after| seen >= after) {
-            eprintln!("relay upload_closed");
-            panic!("reference_relay: --upload-fault close-once closes this connection");
-        }
-        let stalled = stall_after.is_some_and(|after| seen >= after);
-        seen += len;
-        pace_chunk(chunk, len, stalled, rate)
-    });
-    Ok(chunks.boxed())
-}
-
-async fn pace_chunk(
-    chunk: Result<Bytes, axum::Error>,
-    len: u64,
-    stalled: bool,
-    rate: Option<u64>,
-) -> Result<Bytes, axum::Error> {
-    if stalled {
-        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-    } else if let Some(rate) = rate.filter(|rate| *rate > 0) {
-        tokio::time::sleep(std::time::Duration::from_millis(len * 1000 / rate)).await;
-    }
-    chunk
 }
 
 /// `GET {BLOB_BYTES_PATH}/{database_id}/{blob_id}`: the file is streamed from disk. A
@@ -130,8 +68,7 @@ pub(crate) async fn blob_bytes(
         let _blob_guard = state.blob_lock.lock().await;
         state.store.open_blob(&database_id, &blob_id).await?
     };
-    let asked = range_start(&headers).filter(|_| !state.download_ignore_range);
-    let rate = download_rate(&state, len);
+    let asked = range_start(&headers);
     let start = match asked {
         Some(start) if start >= len => {
             return Ok((
@@ -158,8 +95,6 @@ pub(crate) async fn blob_bytes(
         status.as_u16(),
         len - start
     );
-    let chunks =
-        futures::stream::unfold(file, read_chunk).then(move |chunk| pace_download(chunk, rate));
     let mut response = (
         status,
         [
@@ -167,7 +102,7 @@ pub(crate) async fn blob_bytes(
             (header::CONTENT_LENGTH, (len - start).to_string()),
             (header::ACCEPT_RANGES, "bytes".to_owned()),
         ],
-        Body::from_stream(chunks),
+        send_file(file),
     )
         .into_response();
     if asked.is_some() {
@@ -178,23 +113,9 @@ pub(crate) async fn blob_bytes(
     Ok(response)
 }
 
-/// Proof only: the first `download_slow_connections` large downloads (every one when it is not
-/// set) are sent at `download_bytes_per_second`.
-fn download_rate(state: &AppState, len: u64) -> Option<u64> {
-    state.download_bytes_per_second.filter(|_| {
-        len >= PROOF_MIN_BYTES
-            && state
-                .download_slow_connections
-                .is_none_or(|slow| state.downloads_seen.fetch_add(1, Ordering::SeqCst) < slow)
-    })
-}
-
-/// A whole file of `len` bytes as a response body, read in chunks.
-pub(crate) fn send_file(state: &AppState, file: tokio::fs::File, len: u64) -> Body {
-    let rate = download_rate(state, len);
-    Body::from_stream(
-        futures::stream::unfold(file, read_chunk).then(move |chunk| pace_download(chunk, rate)),
-    )
+/// The rest of a file as a response body, read in chunks.
+pub(crate) fn send_file(file: tokio::fs::File) -> Body {
+    Body::from_stream(futures::stream::unfold(file, read_chunk))
 }
 
 /// The `<start>` of a `Range: bytes=<start>-` header. Any other form is not a range this
@@ -207,17 +128,6 @@ fn range_start(headers: &HeaderMap) -> Option<u64> {
         .strip_suffix('-')?
         .parse()
         .ok()
-}
-
-async fn pace_download(
-    chunk: Result<Bytes, std::io::Error>,
-    rate: Option<u64>,
-) -> Result<Bytes, std::io::Error> {
-    if let (Ok(bytes), Some(rate)) = (&chunk, rate.filter(|rate| *rate > 0)) {
-        let millis = bytes.len() as u64 * 1000 / rate;
-        tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
-    }
-    chunk
 }
 
 async fn read_chunk(

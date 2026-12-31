@@ -1,4 +1,4 @@
-//! Open a pairing object, confirm the node, then install a fresh device id.
+//! Open a pairing object, confirm the node, then copy its databases onto this device.
 
 use os_compat::unix::fs::OpenOptionsExt as _;
 use os_compat::unix::io::AsRawFd as _;
@@ -136,7 +136,7 @@ async fn finish(
         opened.recipient,
         opened.expires_at_ms,
     )?;
-    let mut installed = install(home, &opened.bundle, place)?;
+    let mut installed = install(home, &opened.bundle, place).await?;
     let session_deleted = code::delete_session(home);
     let mailbox_deleted = transfer::delete(home, &opened.address).await;
     if matches!(place, SeedPlace::File) {
@@ -228,7 +228,7 @@ struct Installed {
     mailbox_cleanup: Option<String>,
 }
 
-fn install(home: &Path, bundle: &Bundle, place: SeedPlace) -> Result<Installed, String> {
+async fn install(home: &Path, bundle: &Bundle, place: SeedPlace) -> Result<Installed, String> {
     crate::host::owned::refuse_populated(home)?;
     if matches!(place, SeedPlace::Host)
         && crate::offline_home::read_home_identity_seed(home)?.is_some()
@@ -239,20 +239,18 @@ fn install(home: &Path, bundle: &Bundle, place: SeedPlace) -> Result<Installed, 
     let shown = view(bundle);
     let registry = bundle.registry();
     crate::host::owned::validate_pairing_registry(&seed, &registry)?;
-    let previous_registry = snapshot_registry(home)?;
-    let new_stores = derived_ids(&registry);
-    crate::pairing_stores::record(home, &new_stores)?;
-    let device = crate::device_identity::replace_with_fresh(home)?;
-    crate::host::owned::install_pairing_registry(home, &seed, registry)?;
-    if let Err(error) = place_seed(home, &seed, place) {
-        let seed_replaced = crate::offline_home::read_home_identity_seed(home)
-            .ok()
-            .flatten()
-            .is_some_and(|on_disk| on_disk.as_slice() == seed.as_slice());
-        if !seed_replaced {
-            restore_registry(home, previous_registry.as_deref());
-        }
-        return Err(error);
+    let copy = super::restore::copy(home, &seed, &shown.account).await?;
+    if let Some(missing) = unpublished(&registry, &copy.databases) {
+        return Err(format!(
+            "the other device did not publish the database {missing} yet; let it sync, then pair again"
+        ));
+    }
+    let device = copy.device_id()?;
+    let databases = copy.databases.clone();
+    copy.install(home)?;
+    crate::host::owned::install_pairing_registry(home, &seed, registry, &databases)?;
+    if matches!(place, SeedPlace::File) {
+        write_seed(home, &seed)?;
     }
     Ok(Installed {
         report: CommitReport {
@@ -269,47 +267,14 @@ fn install(home: &Path, bundle: &Bundle, place: SeedPlace) -> Result<Installed, 
     })
 }
 
-fn snapshot_registry(home: &Path) -> Result<Option<Vec<u8>>, String> {
-    let path = home
-        .join(disk_format::layout::DATABASES_DIR)
-        .join(disk_format::layout::REGISTRY_FILE);
-    match std::fs::read(&path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read databases/registry.json: {error}")),
-    }
-}
-
-fn restore_registry(home: &Path, previous: Option<&[u8]>) {
-    let path = home
-        .join(disk_format::layout::DATABASES_DIR)
-        .join(disk_format::layout::REGISTRY_FILE);
-    match previous {
-        Some(bytes) => {
-            let _ = crate::profile::private_fs::write_private(&path, bytes);
-        }
-        None => {
-            let _ = crate::profile::private_fs::remove_private(&path);
-        }
-    }
-}
-
-fn place_seed(home: &Path, seed: &[u8; 32], place: SeedPlace) -> Result<(), String> {
-    match place {
-        SeedPlace::File => write_seed(home, seed),
-        SeedPlace::Host => Ok(()),
-    }
-}
-
-fn derived_ids(registry: &DatabaseRegistryFile) -> Vec<String> {
+/// The name or id of the first database the owner made that is not among the published ones.
+fn unpublished<'a>(registry: &'a DatabaseRegistryFile, published: &[String]) -> Option<&'a str> {
     registry
         .databases
         .iter()
-        .filter(|row| {
-            row.id != registry.default_id && matches!(row.read_key, RegistryReadKeyFile::Derived)
-        })
-        .map(|row| row.id.clone())
-        .collect()
+        .filter(|row| matches!(row.read_key, RegistryReadKeyFile::Derived))
+        .find(|row| !published.contains(&row.id))
+        .map(|row| row.name.as_deref().unwrap_or(&row.id))
 }
 
 fn write_seed(home: &Path, seed: &[u8; 32]) -> Result<(), String> {

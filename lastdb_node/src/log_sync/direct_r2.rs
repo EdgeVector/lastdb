@@ -1,6 +1,6 @@
 //! Direct Sync of owned databases. The daemon runs one transport for its home.
-//! Public `any -> read` replicas use [`public`] on classic homes; they never enroll
-//! or construct a writer.
+//! Public `any -> read` replicas use [`public`] on homes without an account; they never
+//! enroll or construct a writer.
 
 pub mod auto;
 mod driver;
@@ -30,8 +30,8 @@ mod write;
 
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
 pub(super) use startup::flush;
-pub(crate) use startup::{all_published, commit_move, move_offered, serves_link};
-pub use startup::{mark_restored_home, require_environment, select_home, signed_dev_nightly_build};
+pub(crate) use startup::{all_published, serves_link};
+pub use startup::{mark_restored_home, require_environment, signed_dev_nightly_build};
 
 pub use super::personal::direct_capture::{capture_owner_snapshot, CapturedOwnerSnapshot};
 pub use super::personal::direct_first_bundle::stage_dev_first_bundle;

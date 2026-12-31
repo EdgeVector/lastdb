@@ -12,7 +12,6 @@ use super::{
     chain_grant, chain_read,
 };
 use crate::host::Host;
-
 pub(super) const PREFIX: &str = disk_format::kv::SIGNED_LOG_GRANT_OPERATION_PREFIX;
 
 pub(super) struct Marker {

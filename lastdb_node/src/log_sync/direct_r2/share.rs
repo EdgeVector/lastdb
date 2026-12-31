@@ -34,9 +34,7 @@ enum Stop {
 /// Open one waiting received database, or return `None` when its files are not in R2.
 pub(in crate::log_sync) async fn open_waiting(host: &Host, entry: &Entry) -> Option<Waited> {
     let id = entry.id.as_str();
-    if !matches!(host.owned.row_of(id)?.read_key, ReadKey::Given { .. })
-        || (!host.direct_r2 && !is_given_direct_r2(host, id))
-    {
+    if !matches!(host.owned.row_of(id)?.read_key, ReadKey::Given { .. }) {
         return None;
     }
     let link = match DirectLink::from_registry(host, id) {
@@ -198,12 +196,13 @@ async fn finish(
     .map_err(Stop::Failed)?;
     // A member of an enrolled home reads on in its own turns. Any other node opens
     // the database once the entries it read let it read.
-    if host.direct_r2 && !super::auto::unenrolled(&host.home) {
+    if !super::auto::unenrolled(&host.home) {
         return Ok(());
     }
     let ctx = Ctx {
         host,
         target: Arc::new(SyncDatabase::of(host, &database, creation).map_err(Stop::Failed)?),
+        log: None,
     };
     Box::pin(public::catch_up_until_read(
         &ctx,

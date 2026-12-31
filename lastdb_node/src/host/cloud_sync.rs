@@ -11,8 +11,7 @@ pub(crate) mod types;
 use tracker::TrackerState;
 use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    empty_snapshot, BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState,
-    SnapshotStatus, SweepStatus,
+    empty_snapshot, BlockedUploadStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
 };
 
 use std::collections::BTreeMap;
@@ -40,8 +39,6 @@ impl CloudSyncTracker {
                 billing: billing::Billing::default(),
                 boot_error,
                 turn_error: None,
-                move_waiting: None,
-                move_refused: false,
                 personal_database_id,
                 databases: BTreeMap::new(),
                 maintenance: BTreeMap::new(),
@@ -62,7 +59,7 @@ impl CloudSyncTracker {
             guard.refresh_connection_if_disconnected();
             guard.booted_without_relay && has_uncaptured
         };
-        eligible && host.sends_spool() && crate::in_process::restart_after_enrollment(&host.home)
+        eligible && host.sends_spool() && crate::soft_restart::request()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {
@@ -70,20 +67,6 @@ impl CloudSyncTracker {
         let mut guard = self.lock();
         guard.turn_error = Some(message);
         guard.refresh_payment_hold();
-    }
-
-    /// Why the home has not moved to Direct Sync yet. It shows while nothing else fails.
-    pub(crate) fn set_move_waiting(&self, waiting: Option<String>) {
-        self.lock().move_waiting = waiting;
-    }
-
-    /// Whether this home cannot move, so the relay stays its cloud copy and needs its upkeep.
-    pub(crate) fn set_move_refused(&self, refused: bool) {
-        self.lock().move_refused = refused;
-    }
-
-    pub(crate) fn move_refused(&self) -> bool {
-        self.lock().move_refused
     }
 
     /// Clear only the turn-wide error slot; per-database upload and download errors stay active
@@ -119,29 +102,6 @@ impl CloudSyncTracker {
         guard.refresh_payment_hold();
     }
 
-    /// Record an upload failure discovered before the sender ran (such as `list_streams` failing
-    /// while local writes wait in the spool) without overwriting an already-recorded upload error.
-    pub(crate) fn record_upload_if_unreported(
-        &self,
-        database_id: &str,
-        head: u64,
-        confirmed_through: u64,
-        error: String,
-        oldest_blocked: BlockedUploadStatus,
-        owned: bool,
-    ) {
-        let mut guard = self.lock();
-        let entry = guard.databases.entry(database_id.to_owned()).or_default();
-        entry.owned = owned;
-        entry.upload.spool_head = Some(head);
-        entry.upload.spool_confirmed_through = Some(confirmed_through);
-        if entry.upload.last_error.is_none() {
-            entry.upload.last_error = Some(error);
-            entry.upload.oldest_blocked = Some(oldest_blocked);
-        }
-        guard.refresh_payment_hold();
-    }
-
     /// Refresh queue positions while a refused member's uploads wait in their hold window,
     /// preserving the active upload refusal and oldest blocked entry.
     pub(crate) fn refresh_upload_queue(&self, database_id: &str, head: u64, confirmed: u64) {
@@ -172,37 +132,6 @@ impl CloudSyncTracker {
         }
         entry.download.last_error = error;
         guard.refresh_payment_hold();
-    }
-
-    /// Replace the per-stream pull observation. `None` clears a stale boundary after a listing or
-    /// local-head read failed; it can never leave `caught_up` true.
-    pub(crate) fn record_pull_observation(
-        &self,
-        database_id: &str,
-        observation: Option<(bool, Vec<lastdb_api::owner_status::StatusPullStream>)>,
-        owned: bool,
-    ) {
-        let mut guard = self.lock();
-        let entry = guard.databases.entry(database_id.to_owned()).or_default();
-        entry.owned = owned;
-        if let Some((caught_up, streams)) = observation {
-            entry.download.observation_boundary = Some(types::PULL_OBSERVATION_BOUNDARY.to_owned());
-            entry.download.caught_up = Some(caught_up);
-            entry.download.streams = Some(streams);
-        } else {
-            entry.download.observation_boundary = None;
-            entry.download.caught_up = None;
-            entry.download.streams = None;
-        }
-    }
-
-    /// Where the catch-up of one database stands, or `None` once it ended.
-    pub(crate) fn record_catch_up(&self, database_id: &str, catch_up: Option<CatchUpStatus>) {
-        let mut guard = self.lock();
-        if catch_up.is_some() || guard.databases.contains_key(database_id) {
-            let entry = guard.databases.entry(database_id.to_owned()).or_default();
-            entry.catch_up = catch_up;
-        }
     }
 
     /// How the last turn of one database ended: `None` for a clean turn. A clean turn makes
@@ -270,18 +199,6 @@ impl CloudSyncTracker {
         snapshot.message = message;
     }
 
-    /// What the relay held of the database after the sweep that just finished, or that the node
-    /// kept on disk.
-    pub(crate) fn record_sweep(&self, database_id: &str, sweep: SweepStatus) {
-        self.lock().maintenance(database_id).sweep = sweep;
-    }
-
-    /// Say why the sweep of the database that is due waits, or that it waits no longer, keeping
-    /// the facts of the last sweep that finished.
-    pub(crate) fn mark_sweep(&self, database_id: &str, message: Option<String>) {
-        self.lock().maintenance(database_id).sweep.message = message;
-    }
-
     /// Attach the snapshot and cleanup status of each database to its entry, once the entry
     /// exists. A database that ran no turn has no entry, and gets none here.
     pub(crate) fn attach_maintenance(&self, status: &mut CloudSyncStatus) {
@@ -321,9 +238,7 @@ impl CloudSyncTracker {
                 .free_until_ms
                 .filter(|_| sync_enabled && !guard.payment_hold),
             billing_unavailable: sync_enabled && guard.unavailable(),
-            last_error: guard
-                .effective_last_error()
-                .or_else(|| guard.move_waiting.clone()),
+            last_error: guard.effective_last_error(),
             databases,
             snapshot: default.snapshot,
             sweep: default.sweep,

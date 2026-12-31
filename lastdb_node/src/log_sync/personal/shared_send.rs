@@ -5,10 +5,7 @@
 
 use mutation_log::{Operation, SignedEntry};
 
-use super::{cited, outgoing, Ctx};
-use crate::host::cloud_sync::BlockedUploadStatus;
-use crate::log_sync::publish_state;
-use crate::log_sync::relay::{RelayClient, StreamHead as RelayStream};
+use super::{cited, Ctx};
 
 const GRANT_REFUSED: &str = "the current grant does not permit a queued data entry";
 
@@ -57,89 +54,6 @@ pub(super) async fn refusal(
         many,
         roles,
     )))
-}
-
-/// Send the signed entries of the replica, and keep its publish report.
-pub(super) async fn member(
-    ctx: &Ctx<'_>,
-    client: &RelayClient,
-    streams: &[RelayStream],
-) -> Result<(), String> {
-    let id = ctx.database_id.as_str();
-    let status = ctx.runtime.accepted_status();
-    let pending = status.head.saturating_sub(status.acked);
-    publish_state::note_pending(id, pending);
-    if pending == 0 {
-        return outgoing::run(ctx, client, streams)
-            .await
-            .map_err(String::from);
-    }
-    let book = cited::grant_book(&ctx.store).await?;
-    let tip = format!("{:?}", book.latest().map(|tip| tip.entry_id.to_hex()));
-    if publish_state::uploads_held(id, Some(tip.as_str())) {
-        // The refusal stays this database's status; only the queue positions move.
-        ctx.host
-            .cloud_sync
-            .refresh_upload_queue(id, status.head, status.acked);
-        return Ok(());
-    }
-    let can_write = ctx.admits(&book, Operation::WriteDirect);
-    let can_propose = ctx.admits(&book, Operation::Propose);
-    if !can_write && !can_propose {
-        let (entry_name, entry_names, roles) = ("entry", "entries", "write or submit");
-        let message = cannot_deposit(pending, status.acked + 1, entry_name, entry_names, roles);
-        ctx.host.cloud_sync.record_upload(
-            id,
-            status.head,
-            status.acked,
-            Some(message.clone()),
-            Some(BlockedUploadStatus {
-                seq: status.acked + 1,
-                time_ms: None,
-                reason: message,
-            }),
-            false,
-        );
-        return Ok(());
-    }
-    let sent = outgoing::run(ctx, client, streams).await;
-    let after = ctx.runtime.accepted_status();
-    let left = after.head.saturating_sub(after.acked);
-    match sent {
-        Ok(()) => {
-            publish_state::note_confirmed(id, left);
-            Ok(())
-        }
-        Err(error) if error.is_forbidden() => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                %id,
-                %error,
-                "the relay refused this member's entries; sends wait"
-            );
-            publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error.message);
-            publish_state::hold_uploads(id, Some(tip));
-            Ok(())
-        }
-        Err(error) if error.message == GRANT_REFUSED => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                %id,
-                %error,
-                "the current grant does not permit queued entries; sends wait"
-            );
-            publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error.message);
-            publish_state::hold_uploads(id, Some(tip));
-            Ok(())
-        }
-        Err(error) => {
-            publish_state::note_pending(id, left);
-            publish_state::note_failure(id, &error.message);
-            Err(error.into())
-        }
-    }
 }
 
 /// Explain why the member's signed entries are still queued.

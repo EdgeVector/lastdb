@@ -1,11 +1,8 @@
 //! In-process node for an app that links LastDB.
 //!
-//! Record get, put, and list run on the open store. With the `embedded`
-//! feature, a device that fell behind the relay closes that store, opens it
-//! again, and replays from the relay in this process. The shipping daemon
-//! does not call this module: it re-execs.
+//! Record get, put, and list run on the open store. The shipping daemon does
+//! not call this module.
 
-mod catch_up;
 #[cfg(feature = "embedded")]
 mod changes;
 #[cfg(feature = "embedded")]
@@ -18,14 +15,10 @@ mod enrollment;
 mod mailbox;
 #[cfg(feature = "embedded")]
 mod member_write;
-#[cfg(feature = "embedded")]
-mod move_home;
 #[cfg(all(feature = "embedded", target_os = "wasi"))]
 mod page_signature;
 #[cfg(feature = "embedded")]
 mod phrase;
-#[cfg(feature = "embedded")]
-mod publish;
 mod records;
 #[cfg(feature = "embedded")]
 mod restore;
@@ -39,7 +32,6 @@ mod social;
 mod social_file;
 #[cfg(feature = "embedded")]
 mod sync_turn;
-mod worker;
 
 #[cfg(feature = "embedded")]
 pub use crate::log_sync::{DatabaseSync, SyncOutcome, SyncReport};
@@ -74,27 +66,16 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use crate::host::{lock_home, HomeLock, Host};
-use worker::{normalize_relay_url, run_on_worker, runtime};
+use crate::worker::{run_on_worker, runtime};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-// A browser build takes every thread's stack from one shared memory that stops at 1 GiB.
-pub(super) const WORKER_STACK_BYTES: usize = if cfg!(target_os = "wasi") {
-    8 * 1024 * 1024
-} else {
-    64 * 1024 * 1024
-};
-pub(super) const WORKER_THREADS: usize = 2;
 
 /// One open home. The lock is held until this value is dropped.
 pub struct Node {
     rt: tokio::runtime::Runtime,
     #[cfg(feature = "embedded")]
     home: PathBuf,
-    /// Set when the host supplied the seed. Reopen uses it and does not create
-    /// `identity.key`.
-    #[cfg(feature = "embedded")]
-    external_seed: Option<Zeroizing<[u8; 32]>>,
-    /// Per-node relay URL override preserved across in-process reopens.
+    /// The relay URL this node was opened with.
     #[cfg(feature = "embedded")]
     relay_url: Option<String>,
     host: RwLock<Option<Arc<Host>>>,
@@ -115,10 +96,11 @@ impl Node {
         Self::open_at(data_dir, None, None)
     }
 
-    /// Open `data_dir` with an optional per-node relay URL override.
+    /// Open `data_dir` against the LastDB Cloud API or the relay on this machine that
+    /// `relay_url` names.
     ///
-    /// An empty `relay_url` leaves the relay unset. Non-empty URLs must use
-    /// `https://` or loopback `http://`.
+    /// An empty `relay_url` leaves the relay unset. The first relay on this machine is the
+    /// one every node of this process uses.
     ///
     /// # Errors
     ///
@@ -133,8 +115,7 @@ impl Node {
 
     /// Open `data_dir` with a seed the host holds in memory.
     ///
-    /// Does not write `identity.key`. A later catch-up uses the same
-    /// seed and relay URL. The shipping daemon does not call this.
+    /// Does not write `identity.key`. The shipping daemon does not call this.
     ///
     /// # Errors
     ///
@@ -168,19 +149,14 @@ impl Node {
         let lock = lock_home(home)?;
         let rt = runtime()?;
         #[cfg(feature = "embedded")]
-        let host = {
-            let direct = direct_r2::prepare_automatic(home, seed, relay_url.as_deref())?;
-            let host_relay = if direct { None } else { relay_url.as_deref() };
-            boot_open(&rt, home, seed, host_relay)?
-        };
+        direct_r2::prepare(home, seed, relay_url.as_deref())?;
         #[cfg(not(feature = "embedded"))]
-        let host = boot_open(&rt, home, seed, relay_url.as_deref())?;
+        drop(relay_url);
+        let host = boot(&rt, home, seed)?;
         Ok(Self {
             rt,
             #[cfg(feature = "embedded")]
             home: home.to_path_buf(),
-            #[cfg(feature = "embedded")]
-            external_seed: seed.cloned(),
             #[cfg(feature = "embedded")]
             relay_url,
             host: RwLock::new(Some(host)),
@@ -202,21 +178,16 @@ impl Node {
         #[cfg(feature = "embedded")]
         {
             crate::host::recovery::clear_unconfirmed(&self.home);
-            crate::in_process::clear(&self.home);
-        }
-        #[cfg(feature = "embedded")]
-        {
             direct_r2::close(&self.direct);
         }
         let Some(host) = host else {
             return Ok(());
         };
         run_on_worker(&self.rt, async move {
-            tokio::time::timeout(CLOSE_TIMEOUT, async move {
-                #[cfg(feature = "embedded")]
-                crate::log_sync::stop_snapshot_lanes_for_home(&host.home).await;
-                host.shutdown_databases().await
-            })
+            tokio::time::timeout(
+                CLOSE_TIMEOUT,
+                async move { host.shutdown_databases().await },
+            )
             .await
             .map_err(|_| "closing the node timed out".to_owned())?
         })
@@ -250,47 +221,6 @@ impl Node {
         self.with_host(|host| records::list(&self.rt, host, namespace))
     }
 
-    /// Close the store, open it again, and replay from the relay.
-    ///
-    /// This is compiled to run only with the `embedded` feature. It does not
-    /// replace the process.
-    ///
-    /// # Errors
-    ///
-    /// This build is the shipping daemon, the store stayed held, or the home
-    /// did not open again.
-    pub fn catch_up_in_process(&self) -> Result<(), String> {
-        #[cfg(feature = "embedded")]
-        {
-            catch_up::run(self)
-        }
-        #[cfg(not(feature = "embedded"))]
-        {
-            Err("in-process catch-up is compiled only with the embedded feature".into())
-        }
-    }
-
-    /// Leave the behind mark the sync loop leaves, without re-exec. The proof
-    /// uses this. A later `catch_up_in_process` or `sync` recovers.
-    ///
-    /// # Errors
-    ///
-    /// This build is the shipping daemon, or the node is closed.
-    pub fn force_fall_behind(&self) -> Result<(), String> {
-        #[cfg(feature = "embedded")]
-        {
-            self.with_host(|host| {
-                let id = host.owned.default_id().to_owned();
-                crate::log_sync::note_database_behind(host, &id);
-                Ok(())
-            })
-        }
-        #[cfg(not(feature = "embedded"))]
-        {
-            Err("fall-behind is caught up in process only with the embedded feature".into())
-        }
-    }
-
     pub(super) fn with_host<T>(
         &self,
         f: impl FnOnce(&Arc<Host>) -> Result<T, String>,
@@ -312,11 +242,6 @@ impl Node {
     }
 
     #[cfg(feature = "embedded")]
-    pub(super) fn external_seed(&self) -> Option<Zeroizing<[u8; 32]>> {
-        self.external_seed.clone()
-    }
-
-    #[cfg(feature = "embedded")]
     pub(super) fn relay_url(&self) -> Option<&str> {
         self.relay_url.as_deref()
     }
@@ -331,12 +256,11 @@ impl Node {
         Arc::clone(&self.direct)
     }
 
-    /// Build a node already booted for direct R2 (no host relay override).
+    /// Build a node over a host that is booted already.
     #[cfg(feature = "embedded")]
     pub(super) fn from_direct_parts(
         rt: tokio::runtime::Runtime,
         home: PathBuf,
-        external_seed: Option<Zeroizing<[u8; 32]>>,
         relay_url: Option<String>,
         host: Arc<Host>,
         lock: HomeLock,
@@ -344,7 +268,6 @@ impl Node {
         Self {
             rt,
             home,
-            external_seed,
             relay_url,
             host: RwLock::new(Some(host)),
             flight: sync_turn::Flight::default(),
@@ -362,17 +285,27 @@ impl Drop for Node {
     }
 }
 
-fn boot_open(
+/// Open every database of the home on a worker, which has the stack that needs.
+pub(super) fn boot(
     rt: &tokio::runtime::Runtime,
     home: &Path,
     seed: Option<&Zeroizing<[u8; 32]>>,
-    relay_url: Option<&str>,
 ) -> Result<Arc<Host>, String> {
-    #[cfg(feature = "embedded")]
-    if let Some(seed) = seed {
-        return catch_up::boot_host_with_seed(rt, home, seed, relay_url);
+    let home = home.to_path_buf();
+    let seed = seed.cloned();
+    run_on_worker(rt, async move {
+        match seed {
+            Some(seed) => Host::boot_with_seed(&home, seed).await,
+            None => Host::boot(&home).await,
+        }
+        .map(Arc::new)
+    })
+}
+
+fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<String>, String> {
+    match relay_url {
+        None => Ok(None),
+        Some(raw) if raw.is_empty() => Ok(None),
+        Some(raw) => crate::cloud::validate_relay_url(&raw).map(Some),
     }
-    #[cfg(not(feature = "embedded"))]
-    let _ = seed;
-    catch_up::boot_host(rt, home, relay_url)
 }

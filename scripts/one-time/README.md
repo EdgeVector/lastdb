@@ -61,8 +61,7 @@ that build cannot read the new home. Step 8 has a one-line check that the `lastd
 
 For every `owned` entry in the successful id map, run `lastdb cloud snapshot --database <new_id> --wait`.
 Wait for each to succeed. The owner directory discovers databases in any snapshot order.
-For compatibility with older relays, run `lastdb cloud snapshot --wait` last for the personal
-database. Compare `lastdb cloud databases` with the id map on a directory-capable relay. Check `lastdb status`, keep the
+Compare `lastdb cloud databases` with the id map. Check `lastdb status`, keep the
 id map private, and confirm recovery into a fresh isolated home before retiring anything. Keep the old
 home and its backup available until you have verified that every owned database was recovered.
 
@@ -154,9 +153,6 @@ Check other apps' saved database selections against the id map after reinstallin
 ## Proven in CI
 
 Every change to this folder runs, in log-sync-proofs (job `upgrade`, macOS):
-`scripts/operations/home_move_proof.py` with the stable 0.23.104 and with the pinned nightly as the old build, on a
-reference relay; and `scripts/operations/home_copy_proof.py` (20,000 records of the owner's size). LastDB Cloud
-(lastdb-infra, `dev-frame-relay-proof.yml` job `home-move`) runs `home_move_proof.py --relay-url` against DEV daily
-and before each PROD deploy. The old home stays offline. The new home backs up to DEV. A fresh home restores
-from the phrase alone and the proof compares every database with the offline source. Keep the old local home.
+`scripts/operations/home_copy_proof.py` (20,000 records of the owner's size).
+Keep the old local home.
 Retiring Relay v1 leaves its stored data in place, but the old client can no longer restore it through that route.

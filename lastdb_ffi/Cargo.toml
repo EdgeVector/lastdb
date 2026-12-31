@@ -40,13 +40,6 @@ name = "lastdb_ffi"
 path = "src/lib.rs"
 
 [[bin]]
-name = "embedded_proof"
-path = "src/bin/embedded_proof.rs"
-bench = false
-test = false
-required-features = ["embedded", "proofs"]
-
-[[bin]]
 name = "social_proof"
 path = "src/bin/social_proof/main.rs"
 bench = false

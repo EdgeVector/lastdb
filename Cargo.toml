@@ -53,9 +53,6 @@ members = [
     "reference_relay",
     # Shared record values and keys against the store (proposals and incorporation).
     "shared_record",
-    # Relay probe: raw signed entries against a live relay, for the checks real nodes cannot make
-    # (CI job `relay_probe`; lastdb-infra `LASTDB_RELAY_PROBE_BIN`).
-    "relay_probe",
 
     # minimal headless LastDB daemon (`lastdbd`) — core DB + app-identity +
     # cloud sync over the owner Unix socket (no ingestion, no discovery, no
@@ -107,7 +104,6 @@ default-members = [
     "contracts/portable_formats",
     "reference_relay",
     "shared_record",
-    "relay_probe",
     "lastdb_node",
     "os_compat",
 ]

@@ -16,9 +16,8 @@ mod sweep;
 mod url_guard;
 
 pub(in crate::log_sync) use download::BlobFetchError;
-pub(in crate::log_sync) use put::is_quota_bytes;
 pub(super) use relay_transfer::describe;
-pub(super) use sweep::{Dropped, FileInventory, HeadAt, DROP_BATCH};
+pub(super) use sweep::FileInventory;
 pub(super) use url_guard::dns_resolver;
 
 use std::path::Path;
@@ -26,12 +25,6 @@ use std::path::Path;
 use tokio::fs;
 
 use super::relay::RelayClient;
-use put::PutRoute;
-
-/// Starts the error of a `blob.put` begin that the relay refused for the size of the blob.
-/// The relay answered HTTP 400 with code `invalid_request` and field `bytes`: it holds a limit
-/// on one blob, and this blob is over it. The relay does not say what the limit is.
-pub(super) const SIZE_REFUSED: &str = "the relay refused the blob size";
 
 pub(super) enum RawSource<'a> {
     File(fs::File, u64),
@@ -39,24 +32,14 @@ pub(super) enum RawSource<'a> {
 }
 
 impl RelayClient {
-    /// Send signed filenames only to a configured LastDB Cloud relay or
-    /// the explicitly opted-in local reference relay.
+    /// Send signed filenames only to a configured LastDB Cloud relay or a relay of this machine.
     pub(in crate::log_sync) fn uses_named_files(&self) -> bool {
         Self::named_files_at(&self.base)
     }
 
     pub(in crate::log_sync) fn named_files_at(base: &str) -> bool {
         crate::profile::endpoints::environment_for_cloud_api_url(base).is_some()
-            || (crate::cloud::is_loopback_http_url(base)
-                && std::env::var("LASTDB_NAMED_FILES_LOCAL").as_deref() == Ok("1"))
-    }
-
-    /// Configured hosted relays use the log upload route. Explicit loopback
-    /// reference relays opt in for proof runs with `LASTDB_HOSTED_LOG_PUT=1`.
-    pub(in crate::log_sync) fn uses_hosted_log_put(&self) -> bool {
-        crate::profile::endpoints::environment_for_cloud_api_url(&self.base).is_some()
-            || (crate::cloud::is_loopback_http_url(&self.base)
-                && std::env::var("LASTDB_HOSTED_LOG_PUT").ok().as_deref() == Some("1"))
+            || crate::cloud::is_loopback_http_url(base)
     }
 
     /// Put the file at `source` on the relay: `blob.put` begin, the presigned
@@ -83,8 +66,7 @@ impl RelayClient {
         } else {
             None
         };
-        self.put_open_file(database_id, blob_id, file, PutRoute::ATTACHMENT, name)
-            .await
+        self.put_open_file(database_id, blob_id, file, name).await
     }
 
     /// Stream a linked file's encrypted spool before acknowledging its write.
@@ -113,18 +95,7 @@ impl RelayClient {
         if !crate::offline_home::is_private_file(&metadata) {
             return Err("linked file upload is not private".into());
         }
-        self.put_open_file(database_id, blob_id, file, PutRoute::ATTACHMENT, Some(name))
-            .await
-    }
-
-    /// Snapshot files are already open. Record attachments use the default placement.
-    pub(super) async fn put_snapshot_file(
-        &self,
-        database_id: &str,
-        blob_id: &str,
-        file: fs::File,
-    ) -> Result<(), String> {
-        self.put_open_file(database_id, blob_id, file, PutRoute::SNAPSHOT, None)
+        self.put_open_file(database_id, blob_id, file, Some(name))
             .await
     }
 
@@ -141,44 +112,7 @@ impl RelayClient {
             blob_id,
             data.len() as u64,
             RawSource::Bytes(data),
-            PutRoute::ATTACHMENT,
             name,
-        )
-        .await
-    }
-
-    /// Snapshot manifests and in-memory snapshot sidecars (not edit-log segments).
-    pub(super) async fn put_snapshot_bytes(
-        &self,
-        database_id: &str,
-        blob_id: &str,
-        data: &[u8],
-    ) -> Result<(), String> {
-        self.put_raw(
-            database_id,
-            blob_id,
-            data.len() as u64,
-            RawSource::Bytes(data),
-            PutRoute::SNAPSHOT,
-            None,
-        )
-        .await
-    }
-
-    /// Signed mutation segments on the recovery / hosted log-put path (never staged).
-    pub(super) async fn put_recovery_bytes(
-        &self,
-        database_id: &str,
-        blob_id: &str,
-        data: &[u8],
-    ) -> Result<(), String> {
-        self.put_raw(
-            database_id,
-            blob_id,
-            data.len() as u64,
-            RawSource::Bytes(data),
-            PutRoute::SEGMENT,
-            None,
         )
         .await
     }

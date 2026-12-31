@@ -1,4 +1,4 @@
-//! Automatic Direct Sync selection for a fresh home, before its first database opens.
+//! The transport marker of a home, written before its first database opens, and its sync task.
 use std::path::Path;
 use std::time::Instant;
 
@@ -56,51 +56,16 @@ fn fresh_log_sync(path: &Path) -> bool {
     })
 }
 
-/// Whether this build and environment automatically select Direct Sync for this home.
-///
-/// Fresh homes with no credentials, and fresh homes with a verified enrolled
-/// `CloudConnection` for this environment, may auto-mark. A credentials-only
-/// recovery home (`connection: None`, Cloud Sync off) stays on the classic
-/// relay: marking it would fail the same connection check that startup
-/// validation runs after writing `direct-r2-home.json`.
-#[must_use]
-pub fn eligible(home: &Path) -> bool {
-    // The selected environment offers Direct Sync by having a read origin. A plain-HTTP API
-    // is a local relay.
-    let Ok(environment) = super::require_environment() else {
-        return false;
-    };
-    let api = crate::profile::endpoints::cloud_api_url_for(environment);
-    if !(api.is_empty() || api.starts_with("https://"))
-        || !absent(&home.join(R2_MODE))
-        || !fresh(home)
-    {
-        return false;
-    }
-    match crate::cloud::load_verified_cloud_credentials(home) {
-        Ok(None) => true,
-        Ok(Some(creds)) => {
-            // Same enrollment gate as `startup::connection`: API URL alone is not enough.
-            creds.env == environment
-                && creds.connection.is_some()
-                && creds.expected_account_id.is_some()
-                && creds.api_url.starts_with("https://")
-        }
-        Err(_) => false,
-    }
-}
-
-/// Mark an eligible fresh home while the caller holds its exclusive lock.
-/// Existing unmarked homes remain on the classic relay.
+/// Write the transport marker of a home that has none, while the caller holds its exclusive
+/// lock. The first upload of a home that holds records publishes them.
 ///
 /// # Errors
-/// Returns an invalid read origin or a failure to create the identity or marker.
+/// Returns a failure to create the identity or marker.
 pub fn enable(home: &Path, seed: Option<&[u8; 32]>) -> Result<bool, String> {
     super::startup::prepare_environment(home, false);
-    if !eligible(home) {
+    if !absent(&home.join(R2_MODE)) {
         return Ok(false);
     }
-    super::read_origin()?;
     let seed = crate::host::identity_file::prepare_direct(home, seed)?;
     super::startup::mark_seed(home, &seed)?;
     Ok(true)
@@ -113,17 +78,12 @@ pub(crate) fn unenrolled(home: &Path) -> bool {
         && absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
 }
 
-/// Select the DEV environment of a signed DEV-only build for a marked home.
-pub fn prepare_marked_environment(home: &Path) {
-    super::startup::prepare_environment(home, false);
-}
-
-/// Validate a marked home without requiring cloud enrollment.
+/// Check that the marker belongs to the owner of this home. The connection is checked by the
+/// turns that use it, so a home serves without one.
 ///
 /// # Errors
-/// Refuses an environment without Direct Sync, another environment, or a different owner's marker.
+/// Refuses a different owner's marker or seed.
 pub fn validate(home: &Path, seed: Option<&[u8; 32]>) -> Result<(), String> {
-    super::require_environment()?;
     let stored = crate::offline_home::read_home_identity_seed(home)?;
     let stored = stored
         .as_deref()
@@ -142,9 +102,6 @@ pub fn validate(home: &Path, seed: Option<&[u8; 32]>) -> Result<(), String> {
     .ok_or("direct R2 selection missing")?;
     if serde_json::from_slice::<String>(&raw).ok().as_deref() != Some(database.as_str()) {
         return Err("direct R2 enrollment differs from this owner".into());
-    }
-    if !unenrolled(home) {
-        super::startup::validate_connection(home, stored)?;
     }
     Ok(())
 }
@@ -236,20 +193,6 @@ pub async fn run(host: std::sync::Arc<Host>, stop: std::sync::Arc<std::sync::ato
         }
     }
     super::service::serve(host, stop).await;
-}
-
-/// Discover whether a recovery identity has a direct-R2 DEV inventory.
-/// Only a missing inventory permits the classic restore path.
-///
-/// # Errors
-/// Returns discovery or verification failures.
-pub async fn has_restore_inventory(seed: &[u8; 32]) -> Result<bool, String> {
-    super::require_environment()?;
-    let reader = super::DirectRead::new(&super::read_origin()?)?;
-    crate::log_sync::personal::direct_snapshot::SnapshotScope::from_seed(seed)
-        .discover(&reader)
-        .await
-        .map(|inventory| inventory.is_some())
 }
 
 /// Select DEV for an automatic restore into a fresh destination.
