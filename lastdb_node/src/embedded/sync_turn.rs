@@ -16,6 +16,9 @@ const QUIET: Duration = Duration::from_secs(15);
 /// The longest hint while the cloud does not answer.
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 
+/// A longer budget means this one, so that the deadline is a time the clock can hold.
+const BUDGET_MAX: Duration = Duration::from_secs(60 * 60);
+
 /// The sync that runs, if any. Calls that overlap share it.
 #[derive(Default)]
 pub(super) struct Flight {
@@ -98,7 +101,7 @@ impl Node {
 
     fn sync_now(&self, budget: Duration) -> Result<SyncReport, String> {
         let now = Instant::now();
-        let until = now.checked_add(budget).unwrap_or(now);
+        let until = now + budget.min(BUDGET_MAX);
         let ended = if self.with_host(|host| Ok(host.direct_r2))? {
             super::direct_r2::sync(self, until)?
         } else {

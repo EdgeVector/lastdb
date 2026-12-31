@@ -91,7 +91,7 @@ fn take_wakes_beside(host: &Host, retries: &mut Retries, busy: &BTreeSet<String>
 /// One turn of every open database that has a resolved relay URL, the default database first.
 /// Uncaptured personal databases on accountless nodes resolve no relay URL and are skipped.
 /// The round ends when the turns it began with have ended, and those started meanwhile.
-/// Returns the databases that had a clean turn.
+/// Returns the databases that had a clean turn and have no work left.
 pub(super) async fn one_turn(
     host: &Arc<Host>,
     cached: &mut Clients,
@@ -247,7 +247,7 @@ async fn run_turn(
     personal::turn(host, client, database).await
 }
 
-/// Record a turn that ended and plan the next one. True when it was clean.
+/// Record a turn that ended and plan the next one. True when it was clean and left no work.
 fn finish(host: &Host, retries: &mut Retries, ended: Ended) -> bool {
     let Ended {
         seen: one,
@@ -282,7 +282,7 @@ fn finish(host: &Host, retries: &mut Retries, ended: Ended) -> bool {
             };
             retries.poll_after(id, &plan);
             host.cloud_sync.record_turn(id, None, owned);
-            true
+            !outcome.more
         }
         Err(err) => {
             if let Some(status) = permanent {

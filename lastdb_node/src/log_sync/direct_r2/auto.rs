@@ -1,7 +1,8 @@
 //! Automatic Direct Sync selection for a fresh home, before its first database opens.
 use std::path::Path;
+use std::time::Instant;
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 
 use crate::host::{Host, R2_MODE};
 
@@ -152,9 +153,20 @@ pub(crate) fn prepare_embedded_environment(home: &Path) {
     super::startup::prepare_environment(home, true);
 }
 
-/// Sync the received databases and retry waiting joins without an account.
-/// Returns how the turn of each ended.
-pub(crate) async fn public_turn(host: &Host) -> Vec<(String, Result<(), String>)> {
+/// How the turn of a received database ended, or why it failed.
+pub(crate) type PublicEnd = Result<PublicStep, String>;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PublicStep {
+    /// It read something.
+    pub(crate) moved: bool,
+    /// It stopped at its time limit while it still found files.
+    pub(crate) more: bool,
+}
+
+/// Sync the received databases and retry waiting joins without an account. Each gets one turn,
+/// and one that finds more goes on until `until`.
+pub(crate) async fn public_turn(host: &Host, until: Instant) -> Vec<(String, PublicEnd)> {
     if !crate::cloud::sync_enabled(&host.home) {
         return Vec::new();
     }
@@ -162,12 +174,13 @@ pub(crate) async fn public_turn(host: &Host) -> Vec<(String, Result<(), String>)
         .owned
         .rows()
         .iter()
-        .filter(|row| super::share::is_given_direct_r2(host, &row.id))
+        .filter(|row| row.received)
         .map(|row| row.id.clone())
         .collect();
     futures::stream::iter(shares)
         .map(|id| async move {
-            let ended = Box::pin(public_step(host, &id)).await;
+            // Without its type: the daemon's task around it is at the compiler's depth limit.
+            let ended = public_steps(host, &id, until).boxed().await;
             (id, ended)
         })
         .buffer_unordered(super::TURNS_AT_ONCE)
@@ -175,20 +188,40 @@ pub(crate) async fn public_turn(host: &Host) -> Vec<(String, Result<(), String>)
         .await
 }
 
-async fn public_step(host: &Host, id: &str) -> Result<(), String> {
+async fn public_steps(host: &Host, id: &str, until: Instant) -> PublicEnd {
+    let mut moved = false;
+    loop {
+        let step = public_step(host, id).await?;
+        moved |= step.moved;
+        if !step.more || Instant::now() >= until {
+            return Ok(PublicStep { moved, ..step });
+        }
+    }
+}
+
+async fn public_step(host: &Host, id: &str) -> PublicEnd {
     if host.databases.waiting_entry(id).is_some() {
         let _ = crate::log_sync::open_waiting(host, id).await;
         if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == id) {
             super::metrics::trace::failure("public", &waiting.error);
             return Err(waiting.error.clone());
         }
-    } else if host.databases.get(id).is_some() {
-        super::public::step(host, id).await.inspect_err(|error| {
-            super::metrics::trace::failure("public", error);
-            tracing::debug!(target: "lastdbd::log_sync", %error, "a received database is waiting");
-        })?;
+        return Ok(PublicStep {
+            moved: true,
+            more: true,
+        });
     }
-    Ok(())
+    if host.databases.get(id).is_none() {
+        return Ok(PublicStep::default());
+    }
+    let turn = super::public::step(host, id).await.inspect_err(|error| {
+        super::metrics::trace::failure("public", error);
+        tracing::debug!(target: "lastdbd::log_sync", %error, "a received database is waiting");
+    })?;
+    Ok(PublicStep {
+        moved: turn.received,
+        more: turn.more,
+    })
 }
 
 /// Sync a Direct Sync home until it stops. Until the owner completes normal DEV enrollment

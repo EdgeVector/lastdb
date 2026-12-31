@@ -50,6 +50,8 @@ async fn target_of(host: &Host, database: &Database) -> Result<Option<Arc<SyncDa
 #[derive(Default)]
 pub(in crate::log_sync) struct TurnOutcome {
     pub(in crate::log_sync) received: bool,
+    /// The turn stopped at its time limit while it still found files.
+    pub(in crate::log_sync) more: bool,
     pub(in crate::log_sync) renewal_at_ms: Option<u64>,
     pub(in crate::log_sync) inbox_due_at_ms: Option<u64>,
     pub(in crate::log_sync) shared: bool,

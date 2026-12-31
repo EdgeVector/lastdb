@@ -8,7 +8,8 @@
 //! the owner deletes it, and the friend sees it gone. The invite protocol is the app's,
 //! not LastDB's; this program plays a sample app's part. This program does not sleep.
 
-use std::path::{Path, PathBuf};
+mod support;
+
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -16,9 +17,11 @@ use lastdb_ffi::{DeleteResult, Node, RecordWrite, WriteResult, WriteState};
 use serde_json::{Number, Value};
 use sha2::{Digest, Sha256};
 
+use support::{drain, hex, now_ms, path, response_address, start_relay, until};
+
 type AnyJson = Value; // People invite mailbox payload (contract open JSON)
 
-const SETUP: &[u8] = include_bytes!("../../fixtures/phone-setup-v1.json");
+const SETUP: &[u8] = include_bytes!("../../../fixtures/phone-setup-v1.json");
 const APP: &str = "people";
 const INVITE: &str = "sample-invite-v1";
 const ACCEPT: &str = "sample-accept-v1";
@@ -342,74 +345,4 @@ fn put(
         inline_file: None,
     })
     .map_err(err)
-}
-
-/// Run sync turns on `node` until `done` holds, at most [`TURNS`].
-fn until(
-    node: &Node,
-    what: &str,
-    mut done: impl FnMut() -> Result<bool, String>,
-) -> Result<(), String> {
-    for _ in 0..TURNS {
-        node.sync(0).map_err(err)?;
-        if done()? {
-            return Ok(());
-        }
-    }
-    Err(format!("not done after {TURNS} turns: {what}"))
-}
-
-fn drain(node: &Node) -> Result<(), String> {
-    until(node, "the spool was acknowledged", || {
-        Ok(!node.spool_pending().map_err(err)?)
-    })
-}
-
-/// `SHA-256("people-invite-response-v1" ‖ 0x00 ‖ secret bytes)`, the spec's response address.
-fn response_address(secret_hex: &str) -> String {
-    let secret: Vec<u8> = (0..secret_hex.len())
-        .step_by(2)
-        .filter_map(|i| u8::from_str_radix(&secret_hex[i..i + 2], 16).ok())
-        .collect();
-    let mut digest = Sha256::new();
-    digest.update(b"people-invite-response-v1");
-    digest.update([0u8]);
-    digest.update(&secret);
-    hex(&digest.finalize())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-fn path(root: &Path, name: &str) -> String {
-    root.join(name).display().to_string()
-}
-
-fn start_relay(home: &Path) -> Result<std::net::SocketAddr, String> {
-    std::fs::create_dir_all(home).map_err(err)?;
-    let (ready, bound) = tokio::sync::oneshot::channel();
-    let home = PathBuf::from(home);
-    std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        if let Err(error) = rt.block_on(reference_relay::serve_local_ready(home, 0, Some(ready))) {
-            eprintln!("share_proof: relay stopped: {error}");
-        }
-    });
-    bound
-        .blocking_recv()
-        .map_err(|_| "the relay did not bind".to_owned())
 }

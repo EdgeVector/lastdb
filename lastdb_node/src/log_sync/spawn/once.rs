@@ -21,6 +21,8 @@ pub(crate) async fn sync_once(host: &Arc<Host>) -> BTreeMap<String, Ended> {
         host.databases.all().into_iter().filter(|database| {
             crate::log_sync::database_relay_url_by_id(host, &database.id).is_some()
         });
+    let waiting = host.databases.waiting().into_iter();
+    let waiting = waiting.map(|row| (row.id, Ended::failed(&row.error)));
     synced
         .map(|database| {
             let id = database.id.clone();
@@ -34,5 +36,6 @@ pub(crate) async fn sync_once(host: &Arc<Host>) -> BTreeMap<String, Ended> {
             };
             (id, ended)
         })
+        .chain(waiting)
         .collect()
 }

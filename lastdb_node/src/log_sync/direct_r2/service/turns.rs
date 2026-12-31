@@ -2,7 +2,8 @@
 //! polling, but only an explicit retry interrupts a refusal.
 
 #[cfg(feature = "embedded")]
-use std::collections::BTreeMap;
+mod once;
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -21,9 +22,9 @@ use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOL
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
 use crate::log_sync::direct_r2::AdmissionError;
-#[cfg(feature = "embedded")]
-use crate::log_sync::sync_report;
 use crate::log_sync::{publish_state, wake, Waited};
+#[cfg(feature = "embedded")]
+pub(super) use once::sync;
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
 struct Ended {
@@ -98,7 +99,7 @@ async fn connect(host: &Host) -> DevSupervisor {
             backoff = backoff.saturating_mul(2).min(Duration::from_secs(60));
         }
         if woken || Instant::now() >= next_public {
-            super::super::auto::public_turn(host).await;
+            super::super::auto::public_turn(host, Instant::now()).await;
             let joining = host
                 .owned
                 .rows()
@@ -278,51 +279,6 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
         }
         Waited::Failed(error) => Err(error),
     }
-}
-
-/// Give every database one turn, and one that finds more further turns until `until`. A turn that
-/// started, and the snapshot it cut, run to their end: a turn may be replacing a store.
-#[cfg(feature = "embedded")]
-pub(super) async fn sync(
-    host: &Host,
-    supervisor: &mut DevSupervisor,
-    until: Instant,
-) -> BTreeMap<String, sync_report::Ended> {
-    supervisor.refresh(host);
-    supervisor.reset_all();
-    let mut running = Running::new();
-    let mut uploads = Uploads::new();
-    let mut done = BTreeSet::new();
-    let mut report: BTreeMap<String, sync_report::Ended> = BTreeMap::new();
-    start_due(host, supervisor, &mut running, &done);
-    while let Some(mut ended) = running.next().await {
-        start_upload(host, supervisor, &mut ended, &uploads);
-        let id = ended.id.clone();
-        let mut one = match &ended.result {
-            Ok(step) if step.clone_conflict => sync_report::Ended::failed(CONFLICT),
-            Ok(step) => sync_report::Ended::clean(step.wait.is_zero(), step.bundles > 0),
-            Err(error) => sync_report::Ended::of_admission(error),
-        };
-        if !one.more {
-            done.insert(id.clone());
-        }
-        if let Some(before) = report.get(&id) {
-            one.moved |= before.moved;
-        }
-        report.insert(id, one);
-        finish(host, supervisor, ended);
-        if Instant::now() >= until {
-            done.extend(report.keys().cloned());
-        }
-        start_due(host, supervisor, &mut running, &done);
-    }
-    while uploads.next().await.is_some() {}
-    for id in supervisor.ids() {
-        report
-            .entry(id)
-            .or_insert_with(|| sync_report::Ended::clean(true, false));
-    }
-    report
 }
 
 /// Report a turn that ended and plan the next one of its database.

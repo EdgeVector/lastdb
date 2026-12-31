@@ -39,16 +39,19 @@ pub(in crate::log_sync) async fn step(
     .await?;
     let started = Instant::now();
     let mut received = false;
-    loop {
+    let more = loop {
         let step = driver.step(host, false).await?;
         if step.clone_conflict {
             return Err("Direct Sync writer stream conflict. Staged writes are preserved.".into());
         }
         received |= step.bundles > 0;
-        if step.bundles == 0 || started.elapsed() >= STRETCH {
-            break;
+        if step.bundles == 0 {
+            break false;
         }
-    }
+        if started.elapsed() >= STRETCH {
+            break true;
+        }
+    };
     let database = host
         .databases
         .get(database_id)
@@ -58,6 +61,7 @@ pub(in crate::log_sync) async fn step(
     }
     Ok(TurnOutcome {
         received,
+        more,
         shared: true,
         ..TurnOutcome::default()
     })

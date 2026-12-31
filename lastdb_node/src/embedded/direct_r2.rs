@@ -183,12 +183,12 @@ pub(super) fn sync(node: &Node, until: Instant) -> Result<BTreeMap<String, Ended
             return Ok(BTreeMap::new());
         }
         if auto::unenrolled(&host.home) {
-            let turns = auto::public_turn(&host).await.into_iter();
+            let turns = auto::public_turn(&host, until).await.into_iter();
             return Ok(turns
                 .map(|(id, turn)| {
                     let ended = turn.map_or_else(
                         |error| Ended::failed(&error),
-                        |()| Ended::clean(false, false),
+                        |step| Ended::clean(step.more, step.moved),
                     );
                     (id, ended)
                 })
