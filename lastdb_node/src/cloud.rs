@@ -1,11 +1,15 @@
 //! Account identity, saved cloud/developer credentials, and explicit backup enrollment.
 mod enrollment;
+mod local_relay;
 mod sync_control;
 pub use enrollment::{
     account_from_phrase, app_publisher_signing_key, canonical_backup_endpoint,
     encode_connected_credentials, install_usage_credentials_resolver,
     load_verified_cloud_credentials, pin_environment_from_home, recovery_device_id,
     register_native_device, seed_from_phrase, VerifiedHomeCredentials,
+};
+pub(crate) use local_relay::{
+    direct_sync_relay, local_development_relay, local_owner_relay, local_relay,
 };
 pub(crate) use sync_control::refresh_billing;
 pub use sync_control::{
@@ -109,30 +113,6 @@ pub fn validate_relay_url(raw: &str) -> Result<String, String> {
         "http" => Err("relay_url must use https:// (http:// is allowed only on loopback)".into()),
         _ => Err("relay_url must use https:// (or http:// on loopback)".into()),
     }
-}
-
-/// The SDK explicitly selects a literal loopback relay for isolated developer nodes.
-pub(crate) fn local_development_relay() -> bool {
-    std::env::var("LASTDB_DEV_LOCAL_RELAY").as_deref() == Ok("1")
-        && explicit_relay_url()
-            .and_then(|url| {
-                url.strip_prefix("http://")?
-                    .parse::<std::net::SocketAddr>()
-                    .ok()
-            })
-            .is_some_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
-}
-
-/// The relay on this machine that `LASTDB_RELAY_URL` names. Direct Sync signs its requests to it
-/// and reads its objects from it.
-pub(crate) fn local_relay() -> Option<String> {
-    let url = explicit_relay_url()?.trim_end_matches('/').to_owned();
-    is_loopback_http_url(&url).then_some(url)
-}
-
-/// The local relay that counts this home as enrolled, with no cloud account.
-pub(crate) fn local_owner_relay() -> Option<String> {
-    local_development_relay().then(local_relay).flatten()
 }
 
 /// The relay this node syncs with, if any.
