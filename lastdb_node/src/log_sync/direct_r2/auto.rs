@@ -174,7 +174,7 @@ pub(crate) async fn public_turn(host: &Host, until: Instant) -> Vec<(String, Pub
         .owned
         .rows()
         .iter()
-        .filter(|row| row.received)
+        .filter(|row| super::share::is_given_direct_r2(host, &row.id))
         .map(|row| row.id.clone())
         .collect();
     futures::stream::iter(shares)

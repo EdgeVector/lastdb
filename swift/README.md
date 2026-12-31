@@ -32,7 +32,7 @@ Releases before `0.1.18` have only the first, so a version range does not select
 dependencies: [
     .package(
         url: "https://github.com/EdgeVector/lastdb.git",
-        .upToNextMinor(from: "0.1.18")
+        .upToNextMinor(from: "0.2.0")
     ),
 ],
 targets: [
