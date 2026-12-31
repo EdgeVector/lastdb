@@ -48,9 +48,6 @@ pub(in crate::log_sync) async fn after_grant(
     entry_id: &str,
     frame: &[u8],
 ) -> Result<(), String> {
-    if !host.direct_r2 {
-        return Ok(());
-    }
     let registration = registration(body, entry_id)?;
     let seed = Zeroizing::new(host.keypair.secret_key_bytes());
     let signer = SigningKey::from_bytes(&seed);

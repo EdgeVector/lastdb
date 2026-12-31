@@ -118,7 +118,7 @@ pub(in crate::log_sync::personal) async fn number_waiting(
 ) -> Result<(), String> {
     let through = ctx.runtime.accepted_status().head;
     while position(ctx).await?.spool_through < through {
-        let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+        let Some(batch) = next_batch(ctx).await? else {
             break;
         };
         if !batch.files.is_empty() {
@@ -184,7 +184,7 @@ pub(in crate::log_sync::personal) async fn stage_next(
                 "the direct R2 file cursor does not follow the native upload position".into(),
             );
         }
-        let Some(batch) = next_batch(ctx, &[]).await.map_err(|(error, _)| error)? else {
+        let Some(batch) = next_batch(ctx).await? else {
             return Ok(None);
         };
         let entries: Vec<_> = batch.entries.iter().collect();

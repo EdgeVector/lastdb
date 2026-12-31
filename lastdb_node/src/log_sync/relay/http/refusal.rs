@@ -1,5 +1,5 @@
 //! Relay refusals that can affect retry and sync state.
-use super::{is_transient, ErrorAnswer, ErrorCode};
+use super::{ErrorAnswer, ErrorCode};
 use crate::log_sync::relay::CallError;
 
 pub(super) fn decode(
@@ -27,32 +27,4 @@ pub(super) fn decode(
                 route.path()
             ))
         })
-}
-
-pub(super) fn is_permanent_refusal(status: u16, answer: Option<&ErrorAnswer>) -> bool {
-    // A concurrent `blob.drop` can remove an unnamed blob between upload and `log.append`;
-    // re-uploading and retrying recovers immediately rather than tripping permanent backoff.
-    if status == 404
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::NotFound
-                && matches!(
-                    answer.field.as_str(),
-                    relay_protocol::error_fields::ENTRIES_FILE
-                        | relay_protocol::error_fields::SEGMENT_SHA256
-                )
-        })
-    {
-        return false;
-    }
-    // A future `time` refusal clears once wall-clock time catches up (e.g., local NTP drift).
-    if status == 400
-        && answer.is_some_and(|answer| {
-            answer.code == ErrorCode::InvalidRequest
-                && answer.field == relay_protocol::error_fields::ENTRIES_TIME
-        })
-    {
-        return false;
-    }
-    matches!(status, 400 | 401 | 403 | 404 | 409 | 422)
-        || (status == 429 && !is_transient(status, answer))
 }

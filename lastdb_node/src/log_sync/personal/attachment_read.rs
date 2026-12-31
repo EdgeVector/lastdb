@@ -7,7 +7,6 @@ mod resume;
 pub(crate) use export::ExportStream;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use fold_db::fold_db_core::{file_paths::RecordFileView, FoldDB};
 use fold_db::record_value::FileMarker;
@@ -15,13 +14,10 @@ use fold_db::schema::types::KeyValue;
 use zeroize::Zeroizing;
 
 use super::attachment_index::{self, Position, Row};
-use super::{
-    attachment_links, database::held_creation, file_store, files, snapshot_entry, snapshot_state,
-    sweep_view, Ctx, SyncDatabase,
-};
+use super::{attachment_links, file_store, files, snapshot_state};
 use crate::host::databases::{Database, KeySource};
 use crate::host::{owned, Host};
-use crate::log_sync::{database_attachment_relay_url, relay::RelayClient};
+use crate::log_sync::{attachment_relay_url, relay::RelayClient};
 use crate::profile::private_fs as disk;
 
 const CHANGED: &str = "the record file changed during the read";
@@ -170,8 +166,7 @@ async fn referenced_bytes(
     view: &RecordFileView,
 ) -> Result<Option<Vec<u8>>, String> {
     let db = &database.id;
-    let Some(base) =
-        database_attachment_relay_url(host, db).filter(|url| RelayClient::named_files_at(url))
+    let Some(base) = attachment_relay_url(host).filter(|url| RelayClient::named_files_at(url))
     else {
         return Ok(None);
     };
@@ -214,7 +209,7 @@ async fn referenced_bytes(
                 return Err(CHANGED.into());
             }
             let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-            remote_bytes(host, database, &client, view, source.map(|(row, _)| row))
+            remote_bytes(&client, db, source.map(|(row, _)| row))
                 .await
                 .map_err(|error| {
                     super::note_billing_error(
@@ -238,8 +233,7 @@ async fn referenced_bytes(
     let id = db.clone();
     let marker = view.marker.clone();
     if chunked_open::is_chunked_transfer(&marker, &row) {
-        let Some(base) =
-            database_attachment_relay_url(host, db).filter(|url| RelayClient::named_files_at(url))
+        let Some(base) = attachment_relay_url(host).filter(|url| RelayClient::named_files_at(url))
         else {
             return Err(UNAVAILABLE.into());
         };
@@ -255,106 +249,21 @@ async fn referenced_bytes(
     .map_err(|_| UNAVAILABLE)?
 }
 
-/// Resolve a missing linked reference or a confirmed missing upload against
-/// the latest signed snapshot. Never substitute on transport or integrity errors.
+/// The upload that the reference of a record file names. A reference whose upload is gone is an
+/// error, and a file without a reference is absent.
 async fn remote_bytes(
-    host: &Host,
-    database: &Database,
     client: &RelayClient,
-    view: &RecordFileView,
-    previous: Option<Row>,
+    db: &str,
+    reference: Option<Row>,
 ) -> Result<Option<(Row, Vec<u8>)>, String> {
-    let db = &database.id;
-    // Missing coverage of an older link retains the app's NotFound result.
-    // A confirmed upload that disappeared is still an error.
-    let absent = if previous.is_some() {
-        Err(UNAVAILABLE.to_owned())
-    } else {
-        Ok(None)
+    let Some(row) = reference else {
+        return Ok(None);
     };
-    let previous = if let Some(row) = previous {
-        if let Some(bytes) = client
-            .snapshot_object(db, &row.source.blob_id, row.source.bytes)
-            .await?
-        {
-            return Ok(Some((row, bytes)));
-        }
-        Some(row)
-    } else {
-        None
-    };
-    let Some(creation) = held_creation(host, database).await? else {
-        return absent;
-    };
-    let ctx = Ctx {
-        host,
-        target: Arc::new(SyncDatabase::of(host, database, creation)?),
-    };
-    let streams = client.authoritative_streams(db).await?;
-    let Some((_, snapshot)) = snapshot_entry::snapshot_head(&ctx, client, &streams).await? else {
-        return absent;
-    };
-    let position = signed_position(view);
-    let expected = position
-        .as_ref()
-        .or_else(|| previous.as_ref().and_then(|r| r.source.position.as_ref()));
-    if expected.is_some_and(|pos| {
-        !snapshot.through.iter().any(|at| {
-            let id = at.stream_id(ctx.owner_key());
-            id.signer.to_hex() == pos.signer
-                && id.stream.to_hex() == pos.stream
-                && at.seq >= pos.seq
-        })
-    }) {
-        return absent;
-    }
-    let list = sweep_view::manifest_of(&ctx, client, &snapshot).await?;
-    if list.version != attachment_index::VERSION {
-        return absent;
-    }
-    let rows = attachment_index::read(client, db, ctx.sealer.content_key(), &list).await?;
-    // The final stream and counter in a native file path are local to its
-    // writer. Only the record space and canonical record digest are portable.
-    let address = record_address(&view.path).ok_or(UNAVAILABLE)?;
-    let mut candidates = rows
-        .into_iter()
-        .filter(|r| record_address(&r.path) == Some(address));
-    let Some(replacement) = candidates.next() else {
-        return absent;
-    };
-    // Older snapshots deduplicated equal content across log positions. Only
-    // an exact native path in that legacy index can use another position.
-    let exact = replacement.path == view.path;
-    let legacy = exact && attachment_links::legacy(&replacement);
-    if candidates.next().is_some()
-        || (position.is_none() && !exact)
-        || replacement
-            .source
-            .position
-            .as_ref()
-            .is_some_and(|p| Some(p) != expected && !legacy)
-        || previous
-            .as_ref()
-            .is_some_and(|row| replacement.source.blob_id == row.source.blob_id)
-        || replacement.source.bytes != view.marker.size_bytes + files::ENVELOPE_OVERHEAD
-        || replacement
-            .content_sha256
-            .as_ref()
-            .is_some_and(|s| *s != view.marker.sha256)
-        || !host.databases.is_serving(database)
-    {
-        return Err(UNAVAILABLE.into());
-    }
-    // Keep the installed generation intact. The caller opens the replacement
-    // with this record's marker and rechecks the current file version.
-    let bytes = client
-        .blob_get_bytes(db, &replacement.source.blob_id, replacement.source.bytes)
-        .await?;
-    Ok(Some((replacement, bytes)))
-}
-
-fn record_address(path: &str) -> Option<&str> {
-    Some(path.rsplit_once(':')?.0.rsplit_once(':')?.0)
+    client
+        .snapshot_object(db, &row.source.blob_id, row.source.bytes)
+        .await?
+        .map(|bytes| Some((row, bytes)))
+        .ok_or_else(|| UNAVAILABLE.to_owned())
 }
 
 fn cached_bytes(root: &std::path::Path, row: &Row) -> Option<Vec<u8>> {

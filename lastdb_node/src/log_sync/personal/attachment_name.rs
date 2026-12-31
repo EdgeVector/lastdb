@@ -5,7 +5,7 @@
 use fold_db::crypto::unified::{derive, log_seal_bound};
 use fold_db::storage::disk_backup::accepted::EntryFile;
 use fold_db::storage::disk_pack::snapshot::FileStoreBuilder;
-use mutation_log::{DatabaseId, EntryHeader, SealOpener, SignedEntry, StreamKind};
+use mutation_log::{DatabaseId, EntryHeader, SignedEntry, StreamKind};
 use rustix::fs::{self, Mode};
 use rustix::io::Errno;
 use std::fs::File;
@@ -51,13 +51,6 @@ pub(super) fn for_change(
     address.extend_from_slice(mutation.key_value.to_storage_key().as_bytes());
     let name = derive(sealer.content_key(), "lastdb/record-file/v1", &address);
     Ok(app_identity_crypto::hex_lower(&name[..]))
-}
-
-/// The spool has verified the signed frame and its identity. Authenticate the
-/// encrypted change before deriving a name for the file it names.
-pub(super) fn for_entry(sealer: &Sealer, entry: &SignedEntry) -> Result<(String, u64), String> {
-    let address = address(sealer, entry)?;
-    Ok((address.name, address.bytes))
 }
 
 struct Address {

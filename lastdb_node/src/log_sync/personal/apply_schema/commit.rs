@@ -194,7 +194,7 @@ async fn apply_window(
             name,
             (new_drop, old_drop),
             &win_rec.records,
-            &win_rec.snapshot_tombstones,
+            &BTreeMap::new(),
             (
                 &win_rec.synthetic_tombstones,
                 &win_rec.live_synthetic_subslots,

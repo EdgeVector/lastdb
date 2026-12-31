@@ -12,7 +12,7 @@ pub(super) fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<St
     }
 }
 
-pub(super) fn run_on_worker<F, T>(rt: &tokio::runtime::Runtime, future: F) -> Result<T, String>
+pub(crate) fn run_on_worker<F, T>(rt: &tokio::runtime::Runtime, future: F) -> Result<T, String>
 where
     F: std::future::Future<Output = Result<T, String>> + Send + 'static,
     T: Send + 'static,
@@ -21,7 +21,7 @@ where
         .map_err(|error| format!("embedded worker task failed: {error}"))?
 }
 
-pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, String> {
     let stack = fold_db::env_flag::var_or("RUST_MIN_STACK", 0usize).max(WORKER_STACK_BYTES);
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder

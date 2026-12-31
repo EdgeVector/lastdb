@@ -196,7 +196,7 @@ async fn commit_drop_tx(
                             name,
                             (stamp, old_drop),
                             &win_rec.records,
-                            &win_rec.snapshot_tombstones,
+                            &BTreeMap::new(),
                             (
                                 &win_rec.synthetic_tombstones,
                                 &win_rec.live_synthetic_subslots,

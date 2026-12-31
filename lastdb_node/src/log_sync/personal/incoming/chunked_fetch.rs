@@ -153,25 +153,3 @@ pub(super) fn paths(ctx: &Ctx<'_>, change: &Change) -> Vec<std::path::PathBuf> {
         .map(|digest| dir.join(digest))
         .collect()
 }
-
-/// Expire abandoned partial downloads while retaining recent chunks for a retry.
-pub(super) fn expire(incoming: &std::path::Path) {
-    let dir = incoming.join(CHUNK_DIR);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let expired = path
-            .symlink_metadata()
-            .ok()
-            .filter(std::fs::Metadata::is_file)
-            .and_then(|meta| meta.modified().ok())
-            .and_then(|time| time.elapsed().ok())
-            .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60));
-        if expired {
-            let _ = disk::remove_private(&path);
-        }
-    }
-    let _ = std::fs::remove_dir(dir);
-}

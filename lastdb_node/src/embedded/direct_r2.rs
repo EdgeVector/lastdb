@@ -8,10 +8,10 @@ use std::time::Instant;
 use zeroize::Zeroizing;
 
 use super::{normalize_relay_url, run_on_worker, runtime, Node};
-use crate::host::{lock_home, Host};
+use crate::host::lock_home;
 use crate::log_sync::direct_r2::{
-    auto, mark_restored_home, prepare_embedded, read_origin_for, require_environment,
-    restore_dev_owner_from, sync_embedded, validate_read_origin, DevSupervisor,
+    auto, mark_restored_home, prepare_embedded, require_environment, restore_dev_owner_from,
+    sync_embedded, validate_read_origin, DevSupervisor,
 };
 use crate::log_sync::sync_report::Ended;
 use crate::profile::endpoints::Environment;
@@ -22,8 +22,6 @@ use lastdb_cloud_api::scalar::AccountId;
 pub(super) struct DirectState {
     read_origin: Option<String>,
     supervisor: Option<DevSupervisor>,
-    /// When this node last tried to move its relay home here ([`super::move_home`]).
-    pub(super) move_tried: Option<std::time::Instant>,
 }
 
 pub(super) type DirectHandle = Arc<Mutex<DirectState>>;
@@ -55,8 +53,7 @@ fn select(read_origin: &str) -> Result<String, String> {
 ///
 /// A fresh enrolled home is marked automatically. Restored and previously
 /// marked homes reopen as before. `relay_url` is kept on the node for
-/// [`super::Node`] `connect_dev` and is not applied as a host relay override
-/// (direct-R2 homes refuse that override).
+/// [`super::Node`] `connect_dev`.
 ///
 /// # Errors
 /// The read origin is invalid, the home cannot enroll for direct R2, or boot fails.
@@ -91,40 +88,41 @@ pub fn open_with_seed(
     )
 }
 
-/// Prepare a normal embedded open. Existing classic homes and other relay
-/// environments retain their original transport.
-pub(super) fn prepare_automatic(
+/// Select what `relay_url` names for this process: a LastDB Cloud environment, or the relay on
+/// this machine. DEV is also inferred for a signed DEV-only build.
+///
+/// # Errors
+/// The URL names neither, or this process already uses another one.
+pub(super) fn select_relay(home: &Path, relay_url: Option<&str>) -> Result<(), String> {
+    let Some(url) = relay_url else {
+        return Ok(());
+    };
+    if crate::cloud::is_loopback_http_url(url) {
+        return crate::cloud::open_with_local_relay(url);
+    }
+    let environment = super::enrollment::cloud_environment(Some(url))
+        .ok_or("the relay URL is not a LastDB Cloud API or a relay on this machine")?;
+    if environment == Environment::Dev {
+        auto::prepare_embedded_environment(home);
+    } else {
+        crate::profile::endpoints::set_home_environment(environment);
+    }
+    if require_environment() != Ok(environment) {
+        return Err("the relay URL and this home are in different environments".into());
+    }
+    Ok(())
+}
+
+/// Mark the home for Direct Sync, or check its mark, before its first database opens.
+pub(super) fn prepare(
     home: &Path,
     seed: Option<&Zeroizing<[u8; 32]>>,
     relay_url: Option<&str>,
-) -> Result<bool, String> {
-    let marked = || {
-        !matches!(
-            home.join(crate::host::R2_MODE).symlink_metadata(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        )
-    };
-    // A marked home takes its own cloud API, and so does one whose environment offers Direct
-    // Sync. DEV is also inferred for a signed DEV-only build.
-    let named = super::enrollment::cloud_environment(relay_url);
-    match named {
-        Some(Environment::Dev) => auto::prepare_embedded_environment(home),
-        Some(environment) if marked() || read_origin_for(environment).is_ok() => {
-            crate::profile::endpoints::set_home_environment(environment);
-        }
-        _ if relay_url.is_some() => return Ok(false),
-        _ => {}
-    }
+) -> Result<(), String> {
+    select_relay(home, relay_url)?;
     let seed = seed.map(|seed| &**seed);
     auto::enable(home, seed)?;
-    if !marked() {
-        return Ok(false);
-    }
-    if named.is_some_and(|environment| require_environment() != Ok(environment)) {
-        return Err("the relay URL and this home are in different environments".into());
-    }
-    auto::validate(home, seed)?;
-    Ok(true)
+    auto::validate(home, seed)
 }
 
 fn open_at(
@@ -144,33 +142,10 @@ fn open_at(
     auto::enable(home, bytes)?;
     auto::validate(home, bytes)?;
     let rt = runtime()?;
-    let host = boot_direct(&rt, home, seed)?;
-    if !host.direct_r2 {
-        return Err("this home is not enrolled for direct R2 sync".into());
-    }
-    let node =
-        Node::from_direct_parts(rt, home.to_path_buf(), seed.cloned(), relay_url, host, lock);
+    let host = super::boot(&rt, home, seed)?;
+    let node = Node::from_direct_parts(rt, home.to_path_buf(), relay_url, host, lock);
     lock_handle(&node.direct_handle()).read_origin = Some(read_origin);
     Ok(node)
-}
-
-fn boot_direct(
-    rt: &tokio::runtime::Runtime,
-    home: &Path,
-    seed: Option<&Zeroizing<[u8; 32]>>,
-) -> Result<Arc<Host>, String> {
-    let home_buf = home.to_path_buf();
-    if let Some(seed) = seed {
-        let seed = seed.clone();
-        return run_on_worker(rt, async move {
-            Host::boot_with_seed(&home_buf, seed, None)
-                .await
-                .map(Arc::new)
-        });
-    }
-    run_on_worker(rt, async move {
-        Host::boot_with_relay(&home_buf, None).await.map(Arc::new)
-    })
 }
 
 /// One Direct Sync round, going on until `until`. Prepares the supervisor on first use after
@@ -226,14 +201,31 @@ pub fn restore_from_recovery_phrase(
     }
     let read_origin = select(read_origin)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
-    drop(phrase);
-    let account = account_from_seed(&seed)?;
-    let staged = super::restore::stage_with_identity(destination, &seed)?;
+    restore_owned(&seed, destination, read_origin, &[])
+}
+
+/// Restore every database that the owner of `seed` published, and check that `wanted` is among
+/// them.
+pub(super) fn restore_owned(
+    seed: &Zeroizing<[u8; 32]>,
+    destination: &Path,
+    read_origin: String,
+    wanted: &[String],
+) -> Result<(), String> {
+    let account = account_from_seed(seed)?;
+    let staged = super::restore::stage_with_identity(destination, seed)?;
     let staged_path = staged.path().to_path_buf();
+    let (seed, wanted) = (seed.clone(), wanted.to_vec());
     let rt = runtime()?;
     run_on_worker(&rt, async move {
         let _lock = crate::host::lock_home(&staged_path)?;
-        restore_dev_owner_from(&staged_path, &seed, account, &read_origin).await?;
+        let (_, restored) =
+            restore_dev_owner_from(&staged_path, &seed, account, &read_origin).await?;
+        for id in &wanted {
+            if !restored.iter().any(|row| &row.database == id) {
+                return Err(format!("the owner published no database {id}"));
+            }
+        }
         mark_restored_home(&staged_path)?;
         Ok(())
     })?;

@@ -66,23 +66,6 @@ async fn commit(
         .map_err(|e| format!("cannot update attachment availability: {e}"))
 }
 
-/// Recutting the initial snapshot replaces the queue with the captured
-/// content. Put the notifications just after that cut. Each successful
-/// commit advances the stored revision, so a restart of the same frozen
-/// cut cannot append the same notice a second time.
-pub(super) async fn announce_first(ctx: &Ctx<'_>, cut: &DatabaseSnapshot) -> Result<(), String> {
-    let missing = cut.initial_missing()?;
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let names = catalog(ctx)?;
-    for item in missing {
-        let name = resolve(&names, &item)?;
-        commit(ctx, name, &item, None).await?;
-    }
-    Ok(())
-}
-
 /// A different owner device may have the exact bytes that were missing
 /// at the last snapshot. A marked read only checks local sources, including
 /// the encrypted cache. Reissue a link in place whenever one still exists.

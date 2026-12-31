@@ -95,34 +95,11 @@ pub struct Host {
     pub(crate) owned: owned::Tables,
     pub(crate) app_grants: app_grants::AppGrants,
     pub(crate) ops: ops::Ops,
-    pub(crate) relay_url_override: Option<String>,
-    pub(crate) direct_r2: bool,
-}
-
-/// Whether this is a Direct Sync home. Such a home takes an explicit relay URL only when it
-/// is the cloud API of its environment.
-/// Whether `home` holds the marker of Direct Sync.
-fn marked_direct(home: &Path) -> bool {
-    !matches!(home.join(R2_MODE).symlink_metadata(), Err(e) if e.kind()==std::io::ErrorKind::NotFound)
-}
-
-fn direct_mode(home: &Path, signed_restore: bool, relay: Option<&str>) -> Result<bool, String> {
-    let selected = marked_direct(home);
-    let foreign = relay.is_some_and(|url| !crate::profile::endpoints::is_own_cloud_api(url));
-    if selected && (foreign || signed_restore) {
-        return Err("this home requires direct R2 sync".into());
-    }
-    Ok(selected)
 }
 
 impl Host {
     pub async fn boot(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, false, None, None).await
-    }
-
-    /// Boot with an explicit per-host relay URL override instead of `LASTDB_RELAY_URL`.
-    pub async fn boot_with_relay(home: &Path, relay_url: Option<String>) -> Result<Self, String> {
-        Self::boot_inner(home, false, None, relay_url).await
+        Self::boot_inner(home, false, None).await
     }
 
     /// Boot the staged home of a restore. The registry names the databases to restore, and
@@ -130,31 +107,23 @@ impl Host {
     /// the home syncs from its first turn.
     #[doc(hidden)]
     pub async fn boot_for_restore(home: &Path) -> Result<Self, String> {
-        Self::boot_inner(home, true, None, None).await
+        Self::boot_inner(home, true, None).await
     }
 
     /// Boot with a seed the host already holds. Does not write `identity.key`.
     ///
     /// The embedded phone uses this. The shipping daemon calls [`Self::boot`].
     #[cfg(feature = "embedded")]
-    pub async fn boot_with_seed(
-        home: &Path,
-        seed: Zeroizing<[u8; 32]>,
-        relay_url: Option<String>,
-    ) -> Result<Self, String> {
-        Self::boot_inner(home, false, Some(seed), relay_url).await
+    pub async fn boot_with_seed(home: &Path, seed: Zeroizing<[u8; 32]>) -> Result<Self, String> {
+        Self::boot_inner(home, false, Some(seed)).await
     }
 
     async fn boot_inner(
         home: &Path,
         signed_restore: bool,
         provided: Option<Zeroizing<[u8; 32]>>,
-        relay_url_override: Option<String>,
     ) -> Result<Self, String> {
         owned::preflight_home(home)?;
-        let direct_r2 = direct_mode(home, signed_restore, relay_url_override.as_deref())?;
-        // A Direct Sync home sends nothing to a relay log.
-        let relay_url_override = relay_url_override.filter(|_| !direct_r2);
         recovery::ensure_node_home(home)
             .map_err(|e| format!("failed to create node home {}: {e}", home.display()))?;
         clear_prior_shutdown_proof(home)?;
@@ -170,12 +139,11 @@ impl Host {
                 .map_err(|e| format!("identity keyfile is not a valid Ed25519 seed: {e}"))?,
         );
         // The spool of accepted writes is the upload queue of a database. The default
-        // database captures every write exactly when something sends the spool: the home has
-        // a relay to sync with, the store already has a spool (the open looks), or the home
-        // is a restore, which syncs from its first turn.
-        let has_relay =
-            relay_url_override.is_some() || crate::cloud::relay_base_url(home).is_some();
-        let sent = signed_restore || has_relay || (direct_r2 && cfg!(feature = "embedded"));
+        // database captures every write exactly when something sends the spool: the home is
+        // connected or embedded ([`recovery::sends_spool`]), the store already has a spool (the
+        // open looks), or the home is a restore, which syncs from its first turn.
+        let has_relay = crate::cloud::relay_base_url(home).is_some();
+        let sent = signed_restore || recovery::sends_spool(home);
         let owned = owned::Tables::open(home, &seed)?;
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
@@ -183,7 +151,6 @@ impl Host {
         let listed = databases::entries(home, &owned, sent);
         let databases = databases::Table::new(owned.default_id(), None);
         for (id, entry) in listed {
-            let replacing = crate::snapshot_move::has_replacing_mark(home, &id);
             let opened = match entry {
                 // This node did not learn the birth of the database yet: its store opens in
                 // the turn that learns it.
@@ -191,23 +158,13 @@ impl Host {
                     databases.wait(entry, databases::NOT_ASKED);
                     continue;
                 }
-                Ok(entry) => {
-                    let moved_snapshot = replacing
-                        && (crate::snapshot_move::is_moving(&entry.folder)
-                            || !crate::snapshot_move::staging_of(&entry.folder).exists());
-                    databases::open(home, &keypair, entry, signed_restore || moved_snapshot)
-                        .await
-                        .map_err(|error| error.at_start(home))
-                }
+                Ok(entry) => databases::open(home, &keypair, entry, signed_restore)
+                    .await
+                    .map_err(|error| error.at_start(home)),
                 Err(cause) => Err(cause),
             };
             match opened {
-                Ok(database) => {
-                    if replacing {
-                        databases.hold(&id);
-                    }
-                    databases.insert(database);
-                }
+                Ok(database) => databases.insert(database),
                 // Another process holds the store, so another node runs on this home.
                 Err(cause) if cause.contains(HELD_BY_ANOTHER) => return Err(cause),
                 Err(cause) => {
@@ -237,8 +194,6 @@ impl Host {
             owned,
             app_grants: app_grants::AppGrants::open(home),
             ops: ops::Ops::default(),
-            relay_url_override,
-            direct_r2,
         })
     }
 
@@ -268,7 +223,7 @@ impl Host {
         self.install_inner(entry, false).await
     }
 
-    /// Open a database whose files were just installed from a relay snapshot, skipping
+    /// Open a database whose files were just installed from a snapshot, skipping
     /// pre-capture first-snapshot staging (`restore = true`).
     pub(crate) async fn install_restored(&self, entry: databases::Entry) -> Result<(), String> {
         self.install_inner(entry, true).await

@@ -30,7 +30,6 @@ pub(super) use prepare::{
     prepare, stamp_of,
 };
 use prepare::{invalid_record_error, observed_order};
-
 const RETAINED: &str = disk_format::kv::SIGNED_LOG_DATA_RETAINED_PREFIX;
 
 /// The exact signed frame of an applied body with additive members, keyed by entry identity.

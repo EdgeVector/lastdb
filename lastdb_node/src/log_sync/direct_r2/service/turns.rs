@@ -272,7 +272,7 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
     DirectLink::from_registry(host, id)?;
     match crate::log_sync::open_waiting(host, id).await {
         Waited::Open => Ok(()),
-        Waited::Waits | Waited::NeedsUpgrade => {
+        Waited::Waits => {
             let waiting = host.databases.waiting().into_iter();
             Err(waiting
                 .filter(|row| row.id == id)

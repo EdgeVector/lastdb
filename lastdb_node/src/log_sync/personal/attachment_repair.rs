@@ -158,7 +158,6 @@ pub(super) async fn finish(
     mut rows: Vec<Row>,
     missing: Vec<Unavailable>,
     mut inventory: FileInventory,
-    head: Option<&mutation_log::SnapshotBody>,
 ) -> Result<Vec<Row>, String> {
     let mut sources: BTreeMap<_, _> = rows
         .iter()
@@ -190,11 +189,6 @@ pub(super) async fn finish(
                 if let Some(row) = present(ctx, client, &pending).await? {
                     rows.push(row);
                     continue;
-                }
-                let streams = super::list_streams(ctx, client).await?.unwrap_or_default();
-                let current = super::snapshot_entry::snapshot_head(ctx, client, &streams).await?;
-                if current.as_ref().map(|(_, body)| body) != head {
-                    return Err(RECUT.into());
                 }
                 if !client.uses_named_files() {
                     return Err("missing attachments need a relay with file references".into());

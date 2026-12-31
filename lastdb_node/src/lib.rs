@@ -28,7 +28,6 @@ pub mod embedded;
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub mod exec;
 pub mod host;
-pub(crate) mod in_process;
 pub mod jobs;
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub mod lastdb_uds;
@@ -38,14 +37,12 @@ pub mod net_error;
 pub mod offline_home;
 pub(crate) mod owner_seal;
 pub mod pairing;
-pub(crate) mod pairing_stores;
 pub(crate) mod personal_identity;
 pub(crate) mod personal_seal;
 pub mod prepare_stop;
 pub mod profile;
 pub(crate) mod share_link;
 pub mod shutdown;
-pub mod snapshot_move;
 pub mod soft_restart;
 // Anonymous usage counts: the daemon and the CLI share it. Not in an embedded node.
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]

@@ -141,27 +141,6 @@ impl RelayClient {
             .map_err(|e| BlobFetchError::Other(format!("blob file: {e}")))
     }
 
-    /// Fetch a bounded blob into memory via `blob.get`, verifying `expect_size` and `sha256`.
-    pub(in crate::log_sync) async fn blob_get_bytes(
-        &self,
-        database_id: &str,
-        blob_id: &str,
-        expect_size: u64,
-    ) -> Result<Vec<u8>, String> {
-        let (url, headers) = self
-            .presigned_get(database_id, blob_id, expect_size)
-            .await?;
-        self.fetch_validated(
-            &self.download,
-            (&url, &headers),
-            blob_id,
-            expect_size,
-            "blob download",
-        )
-        .await
-        .map_err(|failed| failed.message)
-    }
-
     /// Only a confirmed missing object permits the snapshot writer to rebuild
     /// its references. Authentication, integrity and transport errors propagate.
     pub(in crate::log_sync) async fn snapshot_object(

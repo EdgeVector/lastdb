@@ -46,10 +46,6 @@ impl Tables {
         args: CreateArgs<'_>,
         mint_birth: impl FnOnce(&str, [u8; 32]) -> Result<(), String>,
     ) -> Result<Entry, OwnedError> {
-        // Direct-R2 may create additional owned databases; joining a share stays relay-only.
-        if !host.direct_r2 {
-            host.require_relay_database_management()?;
-        }
         validate_create(args.name)?;
         let (id, birth) = self.resolve_source(&args, &host.keypair)?;
         let entry = Entry {
@@ -83,12 +79,8 @@ impl Tables {
         opened: &OpenedLink,
         name: Option<&str>,
     ) -> Result<Entry, OwnedError> {
-        if host.direct_r2 {
-            if !opened.is_direct_r2() {
-                return Err(OwnedError::ClassicShareOnDirectR2);
-            }
-        } else {
-            host.require_relay_database_management()?;
+        if !opened.is_direct_r2() {
+            return Err(OwnedError::ClassicShareOnDirectR2);
         }
         if let Some(name) = name {
             if !crate::profile::valid_database_name(name) {

@@ -52,33 +52,6 @@ pub(super) fn find(
     expected.existing(root, &dir)
 }
 
-/// Probe only the names from verified history. An empty store is common
-/// for linked files, and needs no scan of the database's current records.
-pub(super) fn present<'a>(
-    root: &Path,
-    names: impl Iterator<Item = &'a str>,
-) -> Result<std::collections::BTreeSet<String>, String> {
-    let mut found = std::collections::BTreeSet::new();
-    let Some(dir) = store(root, false)? else {
-        return Ok(found);
-    };
-    os_compat::try_lock(&dir).map_err(|_| DISK)?;
-    for name in names {
-        Hex32::from_hex(name).map_err(|_| INVALID)?;
-        if disk::entry_present(&dir, name)? {
-            found.insert(name.to_owned());
-        }
-    }
-    Ok(found)
-}
-
-/// A page of names is only a lookup hint. No file is opened for removal
-/// without separately authenticating the upload and rechecking the inode.
-pub(super) struct Scan {
-    dir: disk::DirInode,
-    entries: std::fs::ReadDir,
-}
-
 impl Scan {
     pub(super) fn page(
         root: &Path,
@@ -115,36 +88,6 @@ impl Scan {
         }
         Ok((names, more.then_some(scan)))
     }
-}
-
-/// Remove only an exact immutable attachment, never the linked file, spool,
-/// a replacement inode or even the writer's temporary file. Return false
-/// when no such private copy was present.
-pub(super) fn retire(
-    root: &Path,
-    name: &str,
-    digest: &str,
-    len: u64,
-    idle: impl FnOnce() -> bool,
-) -> Result<bool, String> {
-    let expected = Expected::new(name, digest, len)?;
-    let Some(dir) = store(root, false)? else {
-        return Ok(false);
-    };
-    os_compat::try_lock(&dir).map_err(|_| DISK)?;
-    let Some(file) = open(&dir, OsStr::new(name), len)? else {
-        return Ok(false);
-    };
-    os_compat::try_lock(&file).map_err(|_| DISK)?;
-    expected.verify(&file, io::sink())?;
-    if !idle() || file.metadata().map_err(|_| DISK)?.mode() & 0o7777 != 0o600 {
-        return Err(CHANGED.into());
-    }
-    disk::require_mode_0700_directory(&dir, DISK)?;
-    expected.checked_path(root, &dir, &file)?;
-    fs::unlinkat(&dir, name, AtFlags::empty()).map_err(|_| DISK)?;
-    dir.sync_all().map_err(|_| DISK)?;
-    Ok(true)
 }
 
 fn directory(path: &Path) -> Result<File, String> {

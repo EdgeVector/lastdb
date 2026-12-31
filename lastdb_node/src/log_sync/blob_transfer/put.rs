@@ -1,29 +1,15 @@
-//! Begin / upload / commit for blob and hosted log-put uploads.
+//! Begin / upload / commit of an attachment upload.
 
 use std::sync::Arc;
 
 use relay_protocol::{AttachmentPut, BlobPutRequest, BlobPutStage, ErrorCode};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
-use tokio::io::AsyncSeekExt;
 
 use super::url_guard;
 use super::{RawSource, SIZE_REFUSED};
 use crate::log_sync::relay::{CallError, RelayClient};
 use relay_transfer::UploadSource;
-
-/// How the blob is routed on hosted `log/put` versus ordinary `blob.put`.
-#[derive(Clone, Copy)]
-pub(super) struct PutRoute {
-    /// Recovery / hosted `log/put` path (snapshots, manifests, segments).
-    pub(super) recovery: bool,
-}
-
-impl PutRoute {
-    pub(super) const ATTACHMENT: Self = Self { recovery: false };
-    pub(super) const SNAPSHOT: Self = Self { recovery: true };
-    pub(super) const SEGMENT: Self = Self { recovery: true };
-}
 
 /// True when live quota refused the request (`429` / `quota.bytes`).
 pub(in crate::log_sync) fn is_quota_bytes(error: &CallError) -> bool {
@@ -46,12 +32,9 @@ impl RelayClient {
         blob_id: &str,
         size: u64,
         raw: RawSource<'_>,
-        route: PutRoute,
         name: Option<&str>,
     ) -> Result<(), String> {
-        let upload = self
-            .begin_upload(database_id, blob_id, size, route, name)
-            .await?;
+        let upload = self.begin_upload(database_id, blob_id, size, name).await?;
         let Some((url, headers)) = upload else {
             return Ok(());
         };
@@ -63,20 +46,9 @@ impl RelayClient {
             },
             RawSource::Bytes(data) => UploadSource::Bytes(Arc::from(data)),
         };
-        let log_put = route.recovery && self.uses_hosted_log_put();
-        let uploaded = self
-            .upload_with_retries(&url, &headers, &source, size)
-            .await;
-        if !log_put {
-            uploaded.as_ref().map_err(Clone::clone)?;
-        }
-        match self
-            .commit_blob(database_id, blob_id, size, log_put, name)
-            .await
-        {
-            Ok(()) => Ok(()),
-            Err(error) => Err(uploaded.err().unwrap_or(error)),
-        }
+        self.upload_with_retries(&url, &headers, &source, size)
+            .await?;
+        self.commit_blob(database_id, blob_id, size, name).await
     }
 
     pub(super) async fn put_open_file(
@@ -84,7 +56,6 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         mut file: fs::File,
-        route: PutRoute,
         name: Option<&str>,
     ) -> Result<(), String> {
         let len = file
@@ -102,7 +73,6 @@ impl RelayClient {
             blob_id,
             size,
             RawSource::File(file, start),
-            route,
             name,
         )
         .await
@@ -113,7 +83,6 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         size: u64,
-        route: PutRoute,
         name: Option<&str>,
     ) -> Result<Option<(String, Vec<(HeaderName, HeaderValue)>)>, String> {
         let request = BlobPutRequest {
@@ -122,7 +91,7 @@ impl RelayClient {
             bytes: size,
             stage: BlobPutStage::Begin,
         };
-        let response = self.begin_call(&request, route, name).await;
+        let response = self.put_call(&request, name).await;
         let begin = response.map(|(answer, _)| answer).map_err(|error| {
             if is_quota_bytes(&error) {
                 return "account storage is full (quota.bytes); the previous snapshot is unchanged"
@@ -155,21 +124,14 @@ impl RelayClient {
         Ok(Some((upload.url, headers)))
     }
 
-    async fn begin_call(
+    async fn put_call(
         &self,
         request: &BlobPutRequest,
-        route: PutRoute,
         name: Option<&str>,
     ) -> Result<(relay_protocol::BlobPutAnswer, bool), CallError> {
-        if route.recovery && self.uses_hosted_log_put() {
-            self.call_at::<AttachmentPut>(request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
-                .await
-        } else {
-            let placement = route.recovery.then_some(relay_protocol::RECOVERY_PLACEMENT);
-            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_with_placement::<AttachmentPut>(request, header.or(placement))
-                .await
-        }
+        let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
+        self.call_with_placement::<AttachmentPut>(request, header)
+            .await
     }
 
     pub(super) async fn upload_with_retries(
@@ -210,7 +172,6 @@ impl RelayClient {
         database_id: &str,
         blob_id: &str,
         size: u64,
-        log_put: bool,
         name: Option<&str>,
     ) -> Result<(), String> {
         let request = BlobPutRequest {
@@ -222,15 +183,7 @@ impl RelayClient {
         if let Some(usage) = &self.usage {
             usage.blob_begins(database_id, blob_id, size)?;
         }
-        let answer = if log_put {
-            self.call_at::<AttachmentPut>(&request, relay_protocol::CLOUD_LOG_PUT_PATH, None)
-                .await
-        } else {
-            let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_with_placement::<AttachmentPut>(&request, header)
-                .await
-        };
-        match answer {
+        match self.put_call(&request, name).await {
             Ok((answer, _))
                 if answer.stage == BlobPutStage::Commit
                     && answer.blob_id == blob_id

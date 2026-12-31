@@ -115,7 +115,7 @@ pub(super) async fn replay(
 /// Staging homes are not marked direct-R2 until publication, so the ordinary database relay
 /// lookup is empty. Use the enrolled cloud API.
 fn attachment_relay(ctx: &Ctx<'_>) -> Result<String, String> {
-    crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
+    crate::log_sync::attachment_relay_url(ctx.host)
         .or_else(|| crate::cloud::direct_sync_relay(&ctx.host.home))
         .ok_or_else(|| "direct R2 restore needs the enrolled attachment relay".into())
 }

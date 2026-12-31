@@ -44,7 +44,6 @@ use super::chain_author;
 use super::incorporate_publish::decline;
 use super::personal::{cited, Ctx};
 use super::proposal::rule::{self, Expect};
-use super::relay::StreamHead as RelayStream;
 use crate::database_author::Acceptance;
 use crate::owner_seal::OwnerOpener;
 
@@ -57,10 +56,7 @@ pub(in crate::log_sync) struct ModerateOutcome {
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
 /// shared database `ctx` names. The caller holds the turn lock of the database.
-pub(in crate::log_sync) async fn moderate(
-    ctx: &Ctx<'_>,
-    streams: &[RelayStream],
-) -> Result<ModerateOutcome, String> {
+pub(in crate::log_sync) async fn moderate(ctx: &Ctx<'_>) -> Result<ModerateOutcome, String> {
     // A database that waits for a newer LastDB signs nothing on this device: no decision
     // and no renewal. Both are due again in the first turn of a build that reads on.
     let paused = crate::database_author::of(&ctx.host.home, &ctx.database_id)
@@ -74,7 +70,7 @@ pub(in crate::log_sync) async fn moderate(
         &ctx.database_id,
     ))
     .await;
-    let decided = Box::pin(decide_inbox(ctx, streams)).await;
+    let decided = Box::pin(decide_inbox(ctx)).await;
     let inbox_due_at_ms = decided?;
     let renewal_at_ms = renewed?;
     Ok(ModerateOutcome {
@@ -83,7 +79,7 @@ pub(in crate::log_sync) async fn moderate(
     })
 }
 
-async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u64>, String> {
+async fn decide_inbox(ctx: &Ctx<'_>) -> Result<Option<u64>, String> {
     let (mut pending, mut after) = cited::inbox(&ctx.store, None).await?;
     if pending.is_empty() {
         return Ok(None);
@@ -118,7 +114,7 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
                 None => false,
             };
             if !accepted {
-                let others = owner_tips(ctx, streams).await?;
+                let others = owner_tips(ctx).await?;
                 Box::pin(decline(&target, &entry, others)).await?;
             }
         }
@@ -132,19 +128,8 @@ async fn decide_inbox(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Option<u
 
 /// The heads of the owner's device streams that this store holds, other than this
 /// device's own stream, whose head the entry itself knows.
-async fn owner_tips(ctx: &Ctx<'_>, streams: &[RelayStream]) -> Result<Vec<DeviceHead>, String> {
-    let mut devices: Vec<String> = streams
-        .iter()
-        .filter(|stream| {
-            stream.writer == ctx.owner_hex
-                && stream.stream != ctx.device_hex
-                && stream.stream != ctx.snapshot_device_hex
-        })
-        .map(|stream| stream.stream.clone())
-        .collect();
-    if !devices.contains(&ctx.creation_device_hex) {
-        devices.push(ctx.creation_device_hex.clone());
-    }
+async fn owner_tips(ctx: &Ctx<'_>) -> Result<Vec<DeviceHead>, String> {
+    let devices = [ctx.creation_device_hex.clone()];
     let names: Vec<String> = devices
         .iter()
         .map(|device| format!("{}:{device}", ctx.owner_hex))

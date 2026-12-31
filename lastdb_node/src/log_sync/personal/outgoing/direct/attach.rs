@@ -32,9 +32,8 @@ pub(super) async fn publish_bundle_files(
         return Ok(());
     }
     let client = RelayClient::for_host(ctx.host, relay)?;
-    let batch = next_batch(ctx, &[])
-        .await
-        .map_err(|(error, _)| error)?
+    let batch = next_batch(ctx)
+        .await?
         .ok_or_else(|| "direct R2 attachment spool is empty".to_owned())?;
     covers_prepared(&batch, prepared)?;
     put_files(ctx, &client, &batch).await

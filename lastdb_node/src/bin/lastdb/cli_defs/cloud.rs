@@ -126,23 +126,13 @@ pub(crate) struct BackupConnectArgs {
 
 #[derive(Args, Debug)]
 pub(crate) struct BackupRestoreArgs {
-    /// Restore databases from the recovery phrase on stdin. The phrase gives the node key
-    /// and, with a database id, the read key of every database this node made. The
-    /// command finds every device stream on the relay by itself.
+    /// Restore every database you own from the recovery phrase on stdin. The phrase gives the
+    /// node key and the read key of every database this node made.
     #[arg(long, required = true)]
     pub(crate) recovery_phrase_stdin: bool,
-    /// Recover only the default private database from direct R2 with --env dev.
-    #[arg(long, hide = true, value_parser = ["r2"], conflicts_with_all = ["relay_url", "databases"])]
-    pub(crate) sync_mode: Option<String>,
-    /// Select this database (64 hex characters) besides the default. Repeat for several.
-    /// Without this option, restore all owned databases listed by the relay, with a personal snapshot fallback on older relays.
-    #[arg(long = "database")]
-    pub(crate) databases: Vec<String>,
-    /// Relay origin override. Conflicts with `--env`.
-    #[arg(long)]
-    pub(crate) relay_url: Option<String>,
-    /// Cloud environment (`prod` or `dev`). Defaults to `prod` when no `--relay-url`, `LASTDB_RELAY_URL`, or saved credentials apply.
-    #[arg(long, value_parser = ["dev", "prod"], conflicts_with = "relay_url")]
+    /// Cloud environment (`prod` or `dev`). Defaults to that of the home named by `--data-dir`,
+    /// then to `prod`.
+    #[arg(long, value_parser = ["dev", "prod"])]
     pub(crate) env: Option<String>,
     /// A home that does not exist yet. It signs on a new device stream.
     #[arg(long)]

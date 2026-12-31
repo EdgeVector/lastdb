@@ -4,8 +4,6 @@ use super::{persist_new, service, DevSupervisor};
 use crate::host::{Host, R2_MODE};
 use crate::profile::endpoints::Environment;
 use app_identity_crypto::hex_lower;
-use disk_format::layout::DATABASES_DIR;
-use os_compat::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Whether this is a signed DEV-only nightly build. Such a build selects DEV for a fresh or
@@ -200,103 +198,12 @@ pub(super) fn connection_url(host: &Host) -> Result<String, String> {
     validate_connection(&host.home, &seed)
 }
 
-/// The files a home of Direct Sync keeps at its root for its default database.
-const JOURNALS: [&str; 8] = [
-    "direct-r2-progress.json",
-    "direct-r2-genesis.json",
-    "direct-r2-ready.json",
-    "direct-r2-bundle.json",
-    "direct-r2-metadata.json",
-    "direct-r2-registration.json",
-    "direct-r2-progress.json.navigation",
-    "direct-r2-progress.json.tail",
-];
-
-fn present(path: &Path) -> bool {
-    !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// Whether the environment offers Direct Sync to this relay home, so that it moves. It holds
-/// what the next start checks, so a home that writes the marker also starts. An embedded node
-/// cannot restart in place and does not move.
-pub(crate) fn move_offered(host: &Host) -> bool {
-    !cfg!(any(feature = "embedded", target_os = "ios"))
-        && !host.direct_r2
-        && !present(&host.home.join(R2_MODE))
-        && movable(host).is_ok()
-}
-
-fn movable(host: &Host) -> Result<(), String> {
-    if crate::cloud::local_relay().is_some() {
-        return Err("a home of a local relay does not move".into());
-    }
-    let home = host.home.as_path();
-    // The app may hold the seed of an embedded home, which then has no identity file. The
-    // daemon reads that file at its next start.
-    if !cfg!(feature = "embedded") {
-        connection(home)?;
-    }
-    let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
-    validate_connection(home, &seed)?;
-    let dir = home.symlink_metadata().map_err(|_| "missing home")?;
-    if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
-        return Err("Direct Sync needs a private absolute home".into());
-    }
-    if crate::personal_identity::database_id(&seed) != host.owned.default_id()
-        || JOURNALS.iter().any(|file| present(&home.join(file)))
-    {
-        return Err("this home cannot move to Direct Sync".into());
-    }
-    Ok(())
-}
-
-/// Write the transport marker of a relay home. This one atomic write is the move.
-pub(crate) fn commit_move(host: &Host) -> Result<(), String> {
-    movable(host)?;
-    mark(&host.home, host.owned.default_id())
-}
-
-/// Mark a fresh enrolled DEV home for direct R2, or validate an existing mark.
-///
-/// Automatic daemon start and embedded open call this for unmarked homes.
-/// Homes that already hold `databases/` or direct-R2 journals stay classic.
-///
-/// # Errors
-/// Refuses an existing relay database or a different owner's transport marker.
-pub fn select_home(home: &Path) -> Result<(), String> {
-    connection(home)?;
-    let dir = home.symlink_metadata().map_err(|_| "missing home")?;
-    if !dir.is_dir() || dir.mode() & 0o077 != 0 || !home.is_absolute() {
-        return Err("Direct Sync needs a private absolute home".into());
-    }
-    let database = database_id(home)?;
-    let marker = crate::offline_home::read_private_named(
-        &home.join(R2_MODE),
-        128,
-        "invalid R2 selection",
-        "invalid R2 selection",
-    )?;
-    if let Some(raw) = marker {
-        if serde_json::from_slice::<String>(&raw).ok().as_deref() != Some(database.as_str()) {
-            return Err("direct R2 enrollment differs from this owner".into());
-        }
-    } else {
-        for file in std::iter::once(DATABASES_DIR).chain(JOURNALS) {
-            if present(&home.join(file)) {
-                return Err("cannot convert an existing home to direct R2".into());
-            }
-        }
-        mark(home, &database)?;
-    }
-    Ok(())
-}
-
 /// The databases of this enrolled home. No network: each connects in its own first turn.
 ///
 /// # Errors
 /// Refuses a home without its private default database or without a DEV connection.
 pub(super) fn start_node(host: &Host) -> Result<DevSupervisor, String> {
-    if !host.direct_r2 || database_id(&host.home)? != host.owned.default_id() {
+    if database_id(&host.home)? != host.owned.default_id() {
         return Err("direct R2 requires the private default database".into());
     }
     service::prepare(host, &connection(&host.home)?, None)

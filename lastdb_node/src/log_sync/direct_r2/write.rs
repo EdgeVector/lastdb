@@ -138,20 +138,6 @@ impl DirectWriter {
         })
     }
 
-    /// Upload a staged Bundle or Proposal without allowing a different object key.
-    ///
-    /// # Errors
-    /// Refuses a mismatched target or transport failure.
-    pub async fn put_bundle(
-        &self,
-        target: WriteTarget,
-        pending: &PreparedBundle,
-    ) -> Result<WriteOutcome, String> {
-        self.put_bundle_checked(target, pending)
-            .await
-            .map_err(String::from)
-    }
-
     pub(in crate::log_sync) async fn put_bundle_checked(
         &self,
         target: WriteTarget,

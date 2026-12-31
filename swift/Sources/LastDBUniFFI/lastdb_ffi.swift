@@ -597,16 +597,6 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 public protocol NodeProtocol: AnyObject, Sendable {
     
     /**
-     * Close the store, open it again, and replay from the relay. Embedded
-     * builds only. This does not replace the process.
-     *
-     * # Errors
-     *
-     * This build is not embedded, or the store could not be reopened.
-     */
-    func catchUpInProcess() throws 
-    
-    /**
      * Flush and close every open database on this node. Safe to call more than once.
      *
      * # Errors
@@ -1099,22 +1089,6 @@ public static func openWithSeedDirectR2(dataDir: String, relayUrl: String?, seed
 }
     
 
-    
-    /**
-     * Close the store, open it again, and replay from the relay. Embedded
-     * builds only. This does not replace the process.
-     *
-     * # Errors
-     *
-     * This build is not embedded, or the store could not be reopened.
-     */
-open func catchUpInProcess()throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lastdb_ffi_fn_method_node_catch_up_in_process(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
     
     /**
      * Flush and close every open database on this node. Safe to call more than once.
@@ -3996,9 +3970,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_func_restore_from_recovery_phrase() != 46969) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lastdb_ffi_checksum_method_node_catch_up_in_process() != 55354) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_method_node_close() != 60666) {

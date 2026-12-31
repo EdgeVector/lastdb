@@ -62,7 +62,7 @@ impl CloudSyncTracker {
             guard.refresh_connection_if_disconnected();
             guard.booted_without_relay && has_uncaptured
         };
-        eligible && host.sends_spool() && crate::in_process::restart_after_enrollment(&host.home)
+        eligible && host.sends_spool() && crate::soft_restart::request()
     }
 
     pub(crate) fn record_error(&self, error: impl Into<String>) {

@@ -6,7 +6,7 @@
 //! again. The manifest itself holds no key and no record: it is a blob on the
 //! relay, and the `snapshot` entry names it by digest and length.
 
-use os_compat::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use os_compat::unix::fs::OpenOptionsExt;
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Seek};
@@ -195,18 +195,4 @@ pub(super) fn remove_tree(path: &Path) -> std::io::Result<()> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
-}
-
-/// Only a snapshot with file references needs the new reader. Its record files
-/// have the existing native cap. References share the manifest byte budget.
-pub(super) fn for_publication(files: Vec<FileEntry>, linked: bool) -> Result<Manifest, String> {
-    let mut list = Manifest::new(uuid::Uuid::new_v4().to_string(), files);
-    if linked {
-        list.version = super::attachment_index::VERSION;
-    }
-    validate_native(&list)?;
-    if list.upload_bytes()?.len() as u64 > MANIFEST_LIMIT {
-        return Err("the snapshot manifest exceeds the allowed size".into());
-    }
-    Ok(list)
 }

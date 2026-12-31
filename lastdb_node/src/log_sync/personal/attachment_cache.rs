@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use fold_db::crypto::unified::{derive, open, seal};
 use fold_db::storage::disk_pack::snapshot::seal_file_row;
-use mutation_log::{EntryHeader, Hex32, SealOpener, SignedEntry};
+use mutation_log::{EntryHeader, Hex32, SignedEntry};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -142,7 +142,7 @@ pub(super) fn received(
 ) -> Result<(), String> {
     let dir = file_of(&ctx.host.home, &ctx.database_id, DIRECTORY);
     let digest = files::sha256_hex(sealed);
-    let file_name = if crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
+    let file_name = if crate::log_sync::attachment_relay_url(ctx.host)
         .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url))
     {
         let name = super::attachment_name::for_change(&ctx.sealer, header, change)?;

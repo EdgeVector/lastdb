@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use futures::future::join_all;
 use futures::{FutureExt, StreamExt};
-use mutation_log::{SealOpener, SignedEntry, StreamKind};
+use mutation_log::{SignedEntry, StreamKind};
 use tokio::sync::Semaphore;
 
 use super::super::body::{self, Change, RecordFile};
@@ -29,23 +29,6 @@ pub(super) fn named_files<'e>(
         return Checked::default();
     }
     entries.filter_map(|entry| named_file(ctx, entry)).collect()
-}
-
-/// Ask the relay about the `files` of a page together, so that [`super::file::fetch`] does not
-/// wait for one answer after another. Only a file the relay holds with the length of its entry
-/// is kept. Any other answer is dropped, and `fetch` asks again and decides at the entry itself.
-/// Nothing is applied here, and the entry is verified as always.
-pub(super) async fn check_files(ctx: &Ctx<'_>, client: &RelayClient, files: Checked) -> Checked {
-    // Made and boxed before the stream: see `RelayClient::read_page`.
-    let asks: Vec<_> = files
-        .into_iter()
-        .map(|file| check_one(client, &ctx.database_id, file).boxed())
-        .collect();
-    let answers: Vec<Option<(String, u64)>> = futures::stream::iter(asks)
-        .buffer_unordered(CHECKS)
-        .collect()
-        .await;
-    answers.into_iter().flatten().collect()
 }
 
 /// As [`check_files`], for the log file `opened`, before the files ahead of it are applied. Its

@@ -12,7 +12,6 @@ pub(crate) fn run(node: &Node, op: &str, req: &Request) -> Answer {
         "sync" => sync(node, req),
         "changes" => changes(node, req),
         "write_status" => write_status(node, req),
-        "catch_up" => done(node.catch_up_in_process()),
         "recovery_phrase" => value(node.recovery_phrase()),
         "confirm_recovery_phrase" => done(node.confirm_recovery_phrase()),
         "node_key" => value(node.node_key()),

@@ -42,12 +42,11 @@
 //! - a kill -9 in the moment between a relay answer and the write of this file for a snapshot entry
 //!   or a trim answer, which nothing sends again, is not repaired.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use disk_format::dto_sync::CloudUsageFile as Saved;
-use mutation_log::SignedEntry;
 
 use crate::host::cloud_sync::{CloudSyncStatus, CloudUsage};
 use crate::profile::private_fs as disk;
@@ -167,45 +166,6 @@ impl Ledger {
         self.spool_acked.get(database_id).copied().unwrap_or(0)
     }
 
-    /// The relay accepted `accepted` of these entries (stored or duplicate). Each counts once, and
-    /// only when it accepted all of them. The entries of a log segment count with no length: their
-    /// bytes are the segment's blob, which counts as a blob.
-    pub(super) fn entries_accepted<E: std::borrow::Borrow<SignedEntry>>(
-        &self,
-        database_id: &str,
-        entries: &[E],
-        accepted: u64,
-        in_segment: bool,
-    ) -> Result<(), String> {
-        if accepted != entries.len() as u64 {
-            return Ok(());
-        }
-        let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
-        let mut changed = false;
-        for entry in entries {
-            let entry = entry.borrow();
-            let header = entry.header();
-            let counted = saved.streams.entry(header.stream.to_string()).or_insert(0);
-            if header.seq <= *counted {
-                continue;
-            }
-            *counted = header.seq;
-            let entry_len = if in_segment {
-                0
-            } else {
-                entry.frame().len() as u64
-            };
-            saved.usage.entries = saved.usage.entries.saturating_add(1);
-            saved.usage.entry_bytes = saved.usage.entry_bytes.saturating_add(entry_len);
-            changed = true;
-        }
-        if changed {
-            store(&self.home, database_id, &mut saved)?;
-        }
-        Ok(())
-    }
-
     /// If `pending` holds `sha256` from an earlier cut-off commit and `begin` now says the relay
     /// holds the blob, move it from `pending` into the confirmed blob totals.
     pub(super) fn complete_pending_blob(
@@ -261,66 +221,6 @@ impl Ledger {
             saved.usage.blobs = saved.usage.blobs.saturating_add(1);
             saved.usage.blob_bytes = saved.usage.blob_bytes.saturating_add(bytes);
         }
-        store(&self.home, database_id, &mut saved)
-    }
-
-    /// The relay answered a trim (`entries_deleted`, `released_bytes`).
-    pub(super) fn released(
-        &self,
-        database_id: &str,
-        answer: &relay_protocol::LogTrimAnswer,
-    ) -> Result<(), String> {
-        let (entries, bytes) = (answer.entries_deleted, answer.released_bytes);
-        if entries == 0 && bytes == 0 {
-            return Ok(());
-        }
-        let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
-        saved.usage.released_entries = saved.usage.released_entries.saturating_add(entries);
-        saved.usage.released_bytes = saved.usage.released_bytes.saturating_add(bytes);
-        store(&self.home, database_id, &mut saved)
-    }
-
-    /// A `blob.list` of the relay during a sweep (after the send step): every blob in `pending`
-    /// that it lists with the same length was committed, so it moves into the confirmed totals.
-    /// Every other `pending` digest is abandoned without counting: the commit never published a
-    /// listed blob (cut off before the relay claimed it, or the claim has no content yet).
-    pub(super) fn confirm_listed(
-        &self,
-        database_id: &str,
-        listed: &BTreeMap<String, u64>,
-    ) -> Result<(), String> {
-        let _guard = lock();
-        let Some(mut saved) = load_existing(&self.home, database_id, self.acked(database_id))?
-        else {
-            return Ok(());
-        };
-        if saved.pending.is_empty() {
-            return Ok(());
-        }
-        for (digest, bytes) in std::mem::take(&mut saved.pending) {
-            if listed.get(digest.as_str()) == Some(&bytes) {
-                saved.usage.blobs = saved.usage.blobs.saturating_add(1);
-                saved.usage.blob_bytes = saved.usage.blob_bytes.saturating_add(bytes);
-            }
-        }
-        store(&self.home, database_id, &mut saved)
-    }
-
-    /// The relay answered a `blob.drop`: it dropped `blobs` stored files of `bytes` in all.
-    pub(super) fn blobs_released(
-        &self,
-        database_id: &str,
-        blobs: u64,
-        bytes: u64,
-    ) -> Result<(), String> {
-        if blobs == 0 && bytes == 0 {
-            return Ok(());
-        }
-        let _guard = lock();
-        let mut saved = load(&self.home, database_id, self.acked(database_id))?;
-        saved.usage.released_blobs = saved.usage.released_blobs.saturating_add(blobs);
-        saved.usage.released_blob_bytes = saved.usage.released_blob_bytes.saturating_add(bytes);
         store(&self.home, database_id, &mut saved)
     }
 }

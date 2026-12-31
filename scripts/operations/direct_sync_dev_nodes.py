@@ -72,12 +72,11 @@ class DirectHome:
         self.out.mkdir(mode=0o700, parents=True)
         self.local = args.reference_relay is not None
         environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off"}
-        # A local relay serves the reads too, and a node must ask for Direct Sync with it.
+        # A local relay serves the reads too.
         environment.update({"LASTDB_RELAY_URL": args.relay_url} if self.local
                            else {"LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin})
         try:
             self.node = Node(Path(args.daemon), args.revision, self.out, environment=environment,
-                             arguments=("--sync-mode", "r2") if self.local else (),
                              version_marker=getattr(args, "version_marker", None))
         except BaseException:
             shutil.rmtree(self.out, ignore_errors=True)

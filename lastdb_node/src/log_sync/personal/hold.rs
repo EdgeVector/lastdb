@@ -20,11 +20,10 @@
 
 use fold_db::crypto::unified;
 use fold_db::fold_db_core::mutation_manager::{LogRow, SIGNED_FRAME_PAGE};
-use mutation_log::{SealOpener, SignedEntry, StreamKind};
+use mutation_log::{SignedEntry, StreamKind};
 
 use super::database::held_creation;
-use super::snapshot_state::{SNAPSHOT, SWEEP};
-use super::{body, outgoing, snapshot_erase, Ctx, SyncDatabase};
+use super::{body, outgoing, Ctx, SyncDatabase};
 use crate::host::Host;
 
 const HELD: &str = disk_format::kv::SIGNED_LOG_SHARE_HELD_PREFIX;
@@ -278,13 +277,6 @@ pub(crate) async fn write_refusal(
     Ok(author.paused_at())
 }
 
-/// Derive the wait of every open database when the node starts, before it serves.
-pub(in crate::log_sync) async fn derive_at_start(host: &Host) {
-    for database in host.databases.all() {
-        let _ = write_refusal(host, &database.id).await;
-    }
-}
-
 /// The wait the status shows: the one that holds the whole database if there is one, else the
 /// first, with how many streams wait.
 fn status(held: &[Held]) -> Option<lastdb_api::StatusNeedsUpgrade> {
@@ -297,28 +289,4 @@ fn status(held: &[Held]) -> Option<lastdb_api::StatusNeedsUpgrade> {
         streams: held.len() as u64,
         needs: shown.needs.map(|needs| needs.to_string()),
     })
-}
-
-/// What a snapshot or sweep request is told while the database waits for a newer LastDB.
-fn refusal(what: &str) -> String {
-    format!(
-        "Upgrade LastDB: this database holds {what}. It publishes no snapshot and sweeps nothing until then."
-    )
-}
-
-/// A paused database publishes no snapshot. A request that waits for one gets the reason.
-pub(super) fn refuse_snapshot(ctx: &Ctx<'_>, what: &str) {
-    let home = &ctx.host.home;
-    if let Some(Some(nonce)) = snapshot_erase::later_request(home, &ctx.database_id) {
-        SNAPSHOT.fail(home, &ctx.database_id, &nonce, &refusal(what));
-    }
-}
-
-/// No sweep runs while a stream waits at an entry this build does not understand. A request
-/// that waits for one gets the reason; a sweep that is due stays due.
-pub(super) fn refuse_sweep(ctx: &Ctx<'_>, what: &str) {
-    let (home, database_id) = (&ctx.host.home, &ctx.database_id);
-    if let Some(nonce) = SWEEP.waiting(home, database_id) {
-        SWEEP.fail(home, database_id, &nonce, &refusal(what));
-    }
 }

@@ -5,10 +5,8 @@ use std::path::PathBuf;
 use super::super::apply;
 use super::super::body::{Change, RecordFile};
 use super::super::{files, Ctx};
-use super::gap::{Gap, ReadFailure};
-use super::{Cursor, StreamReader};
+use super::Cursor;
 use crate::log_sync::relay::RelayClient;
-use crate::profile::private_fs as disk;
 use fold_db::fold_db_core::mutation_manager::{ReplayAttachmentSlots, ReplayStamp};
 use fold_db::schema::types::{Mutation, SchemaError};
 use mutation_log::{DataBody, EntryHeader};
@@ -162,7 +160,7 @@ pub(super) async fn fetch(
     header: &EntryHeader,
     data: &DataBody,
     change: &mut Change,
-) -> Result<FetchedFile, ReadFailure> {
+) -> Result<FetchedFile, String> {
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
     };
@@ -194,14 +192,6 @@ pub(super) async fn fetch(
         .join(&ctx.database_id)
         .join(disk_format::layout::LOG_SYNC_INCOMING_DIR)
         .join(&sha256);
-    if let Some(held) = cursor.spooled.as_deref() {
-        // The spool keeps its file for the sender. The apply takes a copy, which it removes.
-        let sealed = std::fs::read(held)
-            .map_err(|error| format!("cannot read the file of a spool entry: {error}"))?;
-        disk::write_private(&dest, &sealed)
-            .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
-        return Ok(FetchedFile::Ready(Some(dest)));
-    }
     let client = client
         .ok_or_else(|| "direct R2 apply has no relay for external record files".to_owned())?;
     if client.uses_named_files() {
@@ -213,7 +203,7 @@ pub(super) async fn fetch(
                 .check_attachment_checked(&ctx.database_id, &sha256, bytes)
                 .await
             {
-                return classify_fetch_error(ctx, client, cursor, header, error).await;
+                return classify_fetch_error(ctx, header, error);
             }
         }
         super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
@@ -229,17 +219,15 @@ pub(super) async fn fetch(
         .await
     {
         Ok(()) => Ok(FetchedFile::Ready(Some(dest))),
-        Err(error) => classify_fetch_error(ctx, client, cursor, header, error).await,
+        Err(error) => classify_fetch_error(ctx, header, error),
     }
 }
 
-async fn classify_fetch_error(
+fn classify_fetch_error(
     ctx: &Ctx<'_>,
-    client: &RelayClient,
-    cursor: &Cursor,
     header: &EntryHeader,
     error: crate::log_sync::blob_transfer::BlobFetchError,
-) -> Result<FetchedFile, ReadFailure> {
+) -> Result<FetchedFile, String> {
     let owner = header.signer == ctx.owner_key();
     if !owner
         && error
@@ -253,56 +241,9 @@ async fn classify_fetch_error(
     if !error.is_not_found() {
         return Err(error.into());
     }
-    // The attachment alone cannot establish a gap. Recheck the log at the
-    // entry being applied, not the reader's position after a buffered page.
-    let mut probe = StreamReader::new(
-        &cursor.reader.writer,
-        &cursor.reader.device,
-        header.seq,
-        Some(
-            cursor
-                .reader
-                .listed_head()
-                .unwrap_or(header.seq)
-                .max(header.seq),
-        ),
-    );
-    if let Err(missing) = probe.fill_page(&ctx.database_id, client, 1).await {
-        return Err(ReadFailure::Missing(Gap::from_read(&probe, missing)?));
-    }
     if owner {
         return Err(error.into());
     }
     // A live member entry can still be waiting on upload repair.
     Ok(FetchedFile::MissingBlob)
-}
-
-/// Remove any temporary or leftover incoming blob files and `recover-snap-*` directories
-/// from an interrupted turn.
-pub(super) fn clear_orphaned_incoming(ctx: &Ctx<'_>) {
-    let dir = ctx
-        .host
-        .home
-        .join(disk_format::layout::LOG_SYNC_DIR)
-        .join(&ctx.database_id)
-        .join(disk_format::layout::LOG_SYNC_INCOMING_DIR);
-    super::chunked_fetch::expire(&dir);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_file() {
-            let _ = disk::remove_private(&entry.path());
-        } else if kind.is_dir()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with("recover-snap-"))
-        {
-            let _ = super::super::snapshot_manifest::remove_tree(&entry.path());
-        }
-    }
 }

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use fold_db::record_value::FileMarker;
-use mutation_log::{EntryHeader, SealOpener};
+use mutation_log::EntryHeader;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -36,7 +36,7 @@ pub(in crate::log_sync::personal) fn remember(
     path: &Path,
 ) -> Result<Option<&'static str>, String> {
     const MISMATCH: &str = "a chunked transfer manifest does not match its entry";
-    let named = crate::log_sync::database_attachment_relay_url(ctx.host, &ctx.database_id)
+    let named = crate::log_sync::attachment_relay_url(ctx.host)
         .is_some_and(|url| crate::log_sync::relay::RelayClient::named_files_at(&url));
     if !named {
         return Ok(None);

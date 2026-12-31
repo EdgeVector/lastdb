@@ -247,7 +247,9 @@ fn cloud_client(home: &Path) -> Result<crate::mailbox::MailboxClient, String> {
 /// Public mailbox reads do not need the destination to be enrolled.
 /// An explicit `LASTDB_ENV` wins. Saved credentials name the account's cloud.
 /// A fresh home uses production, the same default as app mailbox fetch.
-fn mailbox_environment(home: &Path) -> Result<crate::profile::endpoints::Environment, String> {
+pub(super) fn mailbox_environment(
+    home: &Path,
+) -> Result<crate::profile::endpoints::Environment, String> {
     if let Some(env) = crate::profile::endpoints::Environment::explicit_from_env() {
         return Ok(env);
     }

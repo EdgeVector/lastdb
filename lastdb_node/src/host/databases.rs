@@ -273,7 +273,6 @@ pub(crate) async fn open(
         may_be_new,
         derived_creation: _,
     } = entry;
-    crate::snapshot_move::move_in(&folder).map_err(OpenError::Before)?;
     // A store that cannot be looked at is not taken for a missing one, or for a new one.
     let marker = folder.join(LAYOUT_FILE);
     let existing = match marker.try_exists() {
@@ -345,7 +344,7 @@ async fn finish_opened_store(
     if existing && !restore {
         store
             .db_ops()
-            .begin_first_snapshot(super::marked_direct(home))
+            .begin_first_snapshot(true)
             .await
             .map_err(|error| {
                 OpenError::Before(format!(
@@ -353,8 +352,7 @@ async fn finish_opened_store(
                 ))
             })?;
     }
-    let replacing = crate::snapshot_move::has_replacing_mark(home, id);
-    if capture && !replacing {
+    if capture {
         if let Some(author) = crate::database_author::of(home, id) {
             if author.creation().is_none() {
                 if let Ok(Some(entry)) = crate::database_creation::persisted(store).await {
@@ -365,7 +363,7 @@ async fn finish_opened_store(
             }
         }
     }
-    if !restore && !replacing {
+    if !restore {
         store
             .schema_manager()
             .recover_blocked_schemas()
@@ -389,7 +387,7 @@ pub(crate) fn entries(home: &Path, registry: &owned::Tables, default_sent: bool)
     for row in registry.rows() {
         let is_default = row.id == default_id;
         let given = matches!(row.read_key, owned::ReadKey::Given { .. });
-        let may_be_new = crate::pairing_stores::may_create_store(home, &row.id, is_default, given);
+        let may_be_new = is_default || given;
         let entry = Entry::of_registry(home, &row, is_default, default_sent, may_be_new);
         listed.push((row.id, entry));
     }

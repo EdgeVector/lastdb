@@ -42,19 +42,11 @@ public final class LastDB: @unchecked Sendable {
     // MARK: - Lifecycle
 
     public func close() throws { try node.close() }
-    public func catchUpInProcess() throws { try node.catchUpInProcess() }
     public func spoolPending() throws -> Bool { try node.spoolPending() }
 
     public func close() async throws {
         let node = self.node
         try await onNodeThread { try node.close() }
-    }
-
-    public func catchUpInProcess() async throws {
-        let node = self.node
-        try await onNodeThread {
-            try node.catchUpInProcess()
-        }
     }
 
     // MARK: - Identity / recovery

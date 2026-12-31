@@ -96,27 +96,6 @@ pub(super) struct Directory {
     pub(super) siblings: Inventory,
 }
 
-pub(super) async fn discover(base: &str, seed: &[u8; 32]) -> Result<Option<Directory>, String> {
-    let Some(rows) = pages(base, seed).await? else {
-        return Ok(None);
-    };
-    let default = crate::personal_identity::database_id(seed);
-    let personal = rows
-        .iter()
-        .any(|row| row.state == "active" && row.database_id == default);
-    let mut result = Inventory::new();
-    for row in rows {
-        if row.state == "active" && row.database_id != default {
-            let label = name(seed, &row).unwrap_or_else(|| row.database_id.clone());
-            result.insert(row.database_id, label);
-        }
-    }
-    Ok(Some(Directory {
-        personal,
-        siblings: result,
-    }))
-}
-
 /// List the connected owner's backups or change one deletion request.
 /// # Errors
 /// Refuses an invalid id, another owner's database or an unsupported relay.

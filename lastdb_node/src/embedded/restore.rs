@@ -8,17 +8,17 @@ use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
-use super::{run_on_worker, runtime, Node};
+use super::Node;
 
-/// Restore `database_ids` into a fresh `destination`, the way
-/// `lastdb cloud restore --recovery-phrase-stdin --into <home> --database <id>`
-/// does. The default database is included. The phrase is not logged.
+/// Restore every database the phrase's owner published into a fresh `destination`, the way
+/// `lastdb cloud restore --recovery-phrase-stdin --into <home>` does. `database_ids` are the
+/// ones that must be among them. The phrase is not logged.
 ///
 /// # Errors
 ///
 /// The phrase is not a 32-byte BIP39 phrase, `destination` is empty or already
-/// exists, `relay_url` is invalid, or the relay has nothing to restore. A
-/// failed attempt leaves `destination` untouched so the caller can retry it.
+/// exists, `relay_url` is invalid, or the owner published nothing or not one of
+/// `database_ids`. A failed attempt leaves `destination` untouched so the caller can retry it.
 pub fn restore_from_recovery_phrase(
     phrase: String,
     destination: &Path,
@@ -31,45 +31,10 @@ pub fn restore_from_recovery_phrase(
     }
     let relay_url = crate::cloud::validate_relay_url(relay_url)?;
     let seed = Zeroizing::new(crate::cloud::seed_from_phrase(&phrase)?);
-    let named = super::enrollment::cloud_environment(Some(&relay_url));
-    if let Some(environment) = named.filter(|_| database_ids.is_empty()) {
-        use crate::log_sync::direct_r2::{auto, require_environment};
-        if environment == crate::profile::endpoints::Environment::Dev {
-            auto::prepare_restore_environment(destination, true);
-        } else {
-            crate::profile::endpoints::set_home_environment(environment);
-        }
-        if require_environment() == Ok(environment) {
-            let rt = runtime()?;
-            let probe = seed.clone();
-            let found = run_on_worker(
-                &rt,
-                async move { auto::has_restore_inventory(&probe).await },
-            )?;
-            if found {
-                let origin = crate::log_sync::direct_r2::read_origin()?;
-                return super::direct_r2::restore_from_recovery_phrase(
-                    phrase.to_string(),
-                    destination,
-                    &origin,
-                );
-            }
-        }
-    }
     drop(phrase);
-    let staged = Staged::with_identity(destination, &seed)?;
-    let rt = runtime()?;
-    let staged_path = staged.path.clone();
-    let ids = database_ids.to_vec();
-    run_on_worker(&rt, async move {
-        crate::log_sync::restore_databases(&staged_path, &seed, &relay_url, &ids)
-            .await
-            .map(|_| ())
-    })?;
-    // The stage started empty, so this id is new. A relay is not required:
-    // the file is written here when the restore did not already write one.
-    crate::device_identity::device_id(staged.path())?;
-    staged.publish(destination)
+    super::direct_r2::select_relay(destination, Some(&relay_url))?;
+    let origin = crate::log_sync::direct_r2::read_origin()?;
+    super::direct_r2::restore_owned(&seed, destination, origin, database_ids)
 }
 
 /// A disposable home. Drop removes it unless `publish` already renamed it

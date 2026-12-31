@@ -161,35 +161,6 @@ pub(super) fn remember_upload(
     save(home, db, &address, &(position, entry))
 }
 
-pub(in crate::log_sync::personal) fn confirmed_upload(
-    home: &Path,
-    db: &str,
-    key: &[u8; 32],
-    creation: &str,
-    name: &str,
-) -> Result<Option<(Source, String)>, String> {
-    let Some(dir) = directory(home, db, false)? else {
-        return Ok(None);
-    };
-    let address = upload_address(db, key, creation, name)?;
-    let Some(data) = dir.read(&address.name).map_err(|_| DISK)? else {
-        return Ok(None);
-    };
-    if data.len() > MAX_HINT {
-        return Err(INVALID.into());
-    }
-    let bytes = Zeroizing::new(open(&address.key, &address.bound, &data).map_err(|_| INVALID)?);
-    let (position, entry): (Position, String) =
-        serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    let Some((_, source)) = Address::new(db, key, &position)?.read(&dir, &position)? else {
-        return Ok(None);
-    };
-    if source.file_name.as_deref() != Some(name) || !relay_protocol::is_hex64(&entry) {
-        return Err(INVALID.into());
-    }
-    Ok(Some((source, entry)))
-}
-
 /// A native snapshot seed has no signed upload position. Some older
 /// snapshots also reused a different write's encrypted content. Preserve
 /// the original source separately from the position of the recovered slot.
@@ -229,25 +200,6 @@ pub(in crate::log_sync::personal) fn recovered(
     }
     row.path = path.to_owned();
     Ok(Some(row))
-}
-
-pub(in crate::log_sync::personal) fn keep_recovered(
-    home: &Path,
-    db: &str,
-    key: &[u8; 32],
-    position: Option<&Position>,
-    row: &Row,
-) -> Result<(), String> {
-    // Existing signed links remain usable without another metadata copy.
-    if let Some(pos) = position {
-        if let Some((digest, source)) = by_position(home, db, key, pos)? {
-            if source == row.source && row.content_sha256.as_ref() == Some(&digest) {
-                return Ok(());
-            }
-        }
-    }
-    let address = recovery_address(db, key, &row.path, position)?;
-    save(home, db, &address, row)
 }
 
 fn save(

@@ -370,7 +370,6 @@ service.
 
 This authorizes only:
 
-- `lastdb_ffi/src/bin/embedded_proof.rs`
 - `lastdb_ffi/src/bin/social_proof/`
 - `lastdb_ffi/src/bin/pairing_ffi_proof.rs`
 - `scripts/operations/pairing_ffi_proof.py`
@@ -380,14 +379,11 @@ This authorizes only:
 - `.github/workflows/swift-sdk.yml` (XCFramework + SwiftPM build; see the Swift SDK extension below)
 
 `embedded_node` builds `lastdb_ffi` with `--features embedded` on the existing
-Linux runner and runs both proofs. `embedded_proof`: one device writes a
-record, and a second device of the same identity is behind the relay's trim.
-In-process catch-up installs the snapshot, and the other device's record is
-readable. `social_proof`: a new node returns its recovery phrase, creates
+Linux runner and runs `social_proof`: a new node returns its recovery phrase, creates
 Family and Friends from the phone sample setup (`lastdb_ffi/fixtures/phone-setup-v1.json`), writes a photo and a post, and
 restores a fresh home from the phrase. An open with no relay writes no
 device id until `deviceId`, which stores `log-sync/device-id`; the restored
-home stores a different id. The phrase is never printed. Neither proof sleeps.
+home stores a different id. The phrase is never printed. The proof does not sleep.
 
 `pairing_proof` also builds that FFI binary and runs `pairing_ffi_proof.py`.
 A daemon exports. The FFI process imports, reads the personal database, and

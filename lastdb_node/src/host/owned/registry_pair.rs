@@ -29,13 +29,25 @@ pub(crate) fn validate_pairing_registry(
     registry::check(file, &crate::personal_identity::database_id(node_seed)).map(|_| ())
 }
 
-/// Replace the registry with the list a pairing import opened.
+/// Replace the registry with the list a pairing import opened, and add the databases of
+/// `restored` that the owner made since.
 pub(crate) fn install_pairing_registry(
     home: &Path,
     node_seed: &[u8; 32],
     wire: DatabaseRegistryFile,
+    restored: &[String],
 ) -> Result<(), String> {
-    let file = registry_file_from_wire(wire);
+    let mut file = registry_file_from_wire(wire);
+    for id in restored {
+        if file.databases.iter().all(|row| &row.id != id) {
+            file.databases.push(Entry {
+                id: id.clone(),
+                name: None,
+                read_key: ReadKey::Derived,
+                relay: None,
+            });
+        }
+    }
     let checked = registry::check(file, &crate::personal_identity::database_id(node_seed))?;
     registry::write(home, &checked).map_err(|error| error.to_string())
 }
