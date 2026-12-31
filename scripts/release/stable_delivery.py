@@ -64,8 +64,15 @@ def main():
     run = api(f"repos/{REPOSITORY}/actions/runs/{run_id}")
     if (run.get("head_sha") != plan["source"] or run.get("head_branch") != "main"
             or run.get("head_repository", {}).get("full_name") != REPOSITORY
-            or run.get("path") != ".github/workflows/stable-release.yml"
-            or run.get("status") != "completed" or run.get("conclusion") != "success"):
+            or run.get("path") != ".github/workflows/stable-release.yml"):
+        raise RuntimeError("The original native publication is incomplete")
+    # A recovery rerun leaves the run queued or in progress. Report pending so
+    # the hourly rollout retries later instead of failing as incomplete.
+    if run.get("status") != "completed":
+        print("stable_delivery_pending " + json.dumps(
+            {"native_run": plan["run_url"], "status": run.get("status")}, sort_keys=True))
+        return
+    if run.get("conclusion") != "success":
         raise RuntimeError("The original native publication is incomplete")
     rollout = {}
     for environment in ("dev", "prod"):
