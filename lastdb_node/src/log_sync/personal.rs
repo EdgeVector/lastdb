@@ -116,7 +116,7 @@ pub(super) fn is_retired(error: &str) -> bool {
     forbidden_answer(error).is_some_and(|body| body.field == "retired")
 }
 
-fn forbidden_answer(error: &str) -> Option<relay_protocol::ErrorAnswer> {
+pub(super) fn forbidden_answer(error: &str) -> Option<relay_protocol::ErrorAnswer> {
     if is_payment_refusal(error) {
         return None;
     }

@@ -39,8 +39,6 @@ mod incorporate_publish;
 mod personal;
 #[cfg(feature = "proof-future-label")]
 mod proof_future;
-#[cfg(feature = "proof-future-label")]
-mod proof_future;
 mod proposal;
 mod publish_state;
 mod record_files;
@@ -92,8 +90,6 @@ pub(crate) async fn send_spool(host: &crate::host::Host) -> Result<(), String> {
 pub use sync_report::{DatabaseSync, SyncOutcome, SyncReport};
 
 pub(crate) use waiting::{open_waiting, Waited};
-#[cfg(feature = "embedded")]
-pub(crate) use wake::await_until;
 pub use wake::request_wake;
 pub(crate) use wake::{wake_for_read, wake_for_refresh, wake_loop, wake_retry_now};
 

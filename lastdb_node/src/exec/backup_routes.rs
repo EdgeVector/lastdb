@@ -47,7 +47,7 @@ pub(super) fn snapshot_status(
 }
 
 /// `POST /api/v2/backup/snapshot`.
-pub(super) async fn snapshot_request(
+pub(super) fn snapshot_request(
     body: BackupSnapshotRequest,
     ctx: &AccessContext,
     host: &Host,

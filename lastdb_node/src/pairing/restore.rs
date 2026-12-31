@@ -52,21 +52,13 @@ pub(super) async fn copy(
         databases: Vec::new(),
     };
     let seed = seed.clone();
-    // A restore opens stores, which needs the stack of the node's own workers. The caller may
-    // be the only thread of its runtime.
-    let (done, ended) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let ran = crate::worker::runtime().and_then(|rt| {
-            crate::worker::run_on_worker(&rt, async move { build(&folder, &seed, account).await })
-        });
-        let _ = done.send(ran);
-    });
-    restored.databases = ended
-        .await
-        .map_err(|_| "the copy of the owner's databases stopped".to_owned())?
-        .map_err(|error| {
-            format!("cannot copy the databases the other device published: {error}")
-        })?;
+    // A restore opens stores, which needs the stack of the node's own workers.
+    restored.databases =
+        crate::worker::run_apart(move || async move { build(&folder, &seed, account).await })
+            .await
+            .map_err(|error| {
+                format!("cannot copy the databases the other device published: {error}")
+            })?;
     Ok(restored)
 }
 

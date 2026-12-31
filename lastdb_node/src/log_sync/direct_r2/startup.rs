@@ -165,6 +165,34 @@ fn connection(home: &Path) -> Result<String, String> {
     Ok(creds.api_url.to_owned())
 }
 
+/// The relay of a home whose identity the app holds: checked with the seed it gave.
+#[cfg(feature = "embedded")]
+pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<String, String> {
+    if crate::offline_home::read_home_identity_seed(home)?.is_some() {
+        return connection(home);
+    }
+    let environment = require_environment()?;
+    if let Some(relay) = crate::cloud::local_owner_relay() {
+        return Ok(relay);
+    }
+    let creds = crate::cloud::load_saved_credentials(home)?
+        .ok_or("connect this new home before using Direct Sync")?;
+    let pair = fold_db::security::Ed25519KeyPair::from_secret_key(seed)
+        .map_err(|_| "invalid direct R2 home identity")?;
+    let account = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
+    let env = crate::profile::endpoints::environment_for_cloud_api_url(&creds.api_url);
+    if env != Some(environment)
+        || !creds.api_url.starts_with("https://")
+        || !creds.connection.as_ref().is_some_and(|connection| {
+            connection.environment == environment.as_str()
+                && connection.account_id.as_str() == account
+        })
+    {
+        return Err(format!("Direct Sync needs an enrolled {environment} owner"));
+    }
+    Ok(crate::profile::endpoints::cloud_api_url_for(environment).to_owned())
+}
+
 /// Cloud API origin of an enrolled home. Used by the embedded supervisor.
 #[cfg(feature = "embedded")]
 pub(super) fn connection_url(host: &Host) -> Result<String, String> {

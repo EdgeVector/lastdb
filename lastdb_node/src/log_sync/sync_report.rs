@@ -98,8 +98,7 @@ impl SyncOutcome {
         } else if holds(&texts::UNREACHABLE) {
             Self::Offline
         } else if holds(&[texts::NO_GRANT, texts::READ_DENIED])
-            || personal::is_retired(reason)
-            || personal::is_unborn_403(reason)
+            || personal::forbidden_answer(reason).is_some()
         {
             Self::NoAccess
         } else {
