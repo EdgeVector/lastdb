@@ -199,6 +199,9 @@ def previous(plan):
     value = prior_plan(release, plan)
     if not ancestor(value["source"], "refs/remotes/origin/main"):
         raise ValueError("The previous nightly source is outside accepted main history")
+    if value["dev_only"] and not plan["dev_only"]:
+        # A DEV-only release reached no general home, so it never stands in for a general nightly.
+        return None
     if value["source"] == plan["source"]:
         if plan["dev_only"] and not value["dev_only"]:
             raise ValueError("The source already has a general release. Select a fresh DEV source")
@@ -219,6 +222,9 @@ def preflight(plan):
         if release.get("draft"):
             owned(release, plan, draft=True)
         else:
+            if prior_plan(release, plan)["dev_only"] != plan["dev_only"]:
+                raise ValueError(f"{plan['tag']} already exists with the other distribution scope. A tag is one date and "
+                                 "one commit: release a newer main commit, or this one after 00:00 UTC")
             verified = verify_release(release, plan)
             wait_gates(plan, 0)
             return {"skip": True, "reason": "The immutable nightly already exists and verifies", **verified}
