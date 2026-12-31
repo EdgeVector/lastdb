@@ -62,9 +62,13 @@ fn create_database(node: &Node, req: &Request) -> Result<Value, String> {
         .map_err(failed)
 }
 
+/// The budget of a sync that names none, as in the Swift SDK.
+const SYNC_BUDGET_MS: u64 = 5000;
+
 /// `{"databases": [{"id", "outcome", "reason", "unsent", "more"}], "next_in_ms"}`.
 fn sync(node: &Node, req: &Request) -> Result<Value, String> {
-    let report = node.sync(req.number("budget_ms")?).map_err(failed)?;
+    let budget = req.number_or("budget_ms", SYNC_BUDGET_MS);
+    let report = node.sync(budget).map_err(failed)?;
     let databases: Vec<Value> = report
         .databases
         .into_iter()
