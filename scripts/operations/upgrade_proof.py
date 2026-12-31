@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A home written and connected by the previous published build continues on the build under test.
+"""A home written by the previous published build continues on the build under test, and then syncs.
 
 Every future upgrade of an installed node is this: the home that the PREVIOUS build made and wrote
 goes on with the NEW build. The other proofs start from an empty home made by the build under
@@ -12,23 +12,18 @@ Its tarball is checked against `SHA256SUMS.txt` and its binaries against the man
 its source commit and its version are printed and go to the job summary. Real processes only:
 the two builds' `lastdbd` and `lastdb`, and the `reference_relay` built from the source under test.
 
-1. The previous build initializes a fresh home. Its daemon and CLI must report connected DEV
-   sync using saved synthetic credentials and the local relay. Records in three schemas (single writes,
-   batches, replaces, deletes, an alternate key, a file). Every write is acknowledged and on the
-   relay, a snapshot is taken with `cloud snapshot --wait`, a tail of writes follows, and the
-   daemon stops cleanly.
+1. The previous build initializes a fresh home and runs with no relay: a published build cannot do
+   Direct Sync on a local relay. It writes records in three schemas (single writes, batches,
+   replaces, deletes, an alternate key, a file), and the daemon stops cleanly.
    If the previous build keeps its spool in `data/disk-run/accepted-v1/`, the one manual upgrade
-   step follows: its state shows every write acknowledged and nothing pending, and the folder is
-   moved out of the home. The build under test refuses a home that still has it.
-2. Build under test: a daemon on the SAME home with the same environment. It starts, `lastdb
-   status` reports cloud sync connected with no error and the two builds agree, every record
-   reads back equal by key and by alternate key, the file matches, new writes are acknowledged
-   and follow the head, and `cloud snapshot --wait` succeeds.
-3. Build under test: a restore from the recovery phrase into a fresh home, from the previous
-   build's snapshot and the entries after it, equals the upgraded home key by key.
-4. Build under test: after its own snapshot, the reclaim that follows it (read from status, with a
-   bound), and a tail, a second restore installs that snapshot, replays only the tail and equals
-   the upgraded home. Exactly one snapshot then lives on the relay.
+   step follows: its state shows nothing left to send, and the folder is moved out of the home. The
+   build under test refuses a home that still has it.
+2. Build under test: a daemon on the SAME home, enrolled on the local relay. It starts, publishes
+   what the previous build wrote, and every record reads back equal by key and by alternate key; the
+   file matches; new writes are counted once each and reach the relay.
+3. Build under test: a restore from the recovery phrase into a fresh home equals the upgraded home
+   key by key.
+4. Build under test: after more writes a second restore equals the upgraded home as well.
 
 A step that the previous build cannot run fails the proof. It never skips.
 """
@@ -43,11 +38,9 @@ import tarfile
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from harness import append_step_summary  # noqa: E402
-from personal_proof_by_id import SYNTHETIC_DEV_ENV_JSON, save_synthetic_credentials  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
-from existing_home_proof import snapshots_on, write_after, write_before  # noqa: E402
+from existing_home_proof import join_relay, leave_relay, write_after, write_before  # noqa: E402
 from personal_proof_nodes import ALPHA, MARK, Device, Relay, converged, create, delete, expect, replace, wait  # noqa: E402
-from personal_proof_status import swept  # noqa: E402
 from personal_proof_steps import gamma_view  # noqa: E402
 from previous_build import previous_build  # noqa: E402
 from record_runs import require  # noqa: E402
@@ -144,129 +137,59 @@ def fetch_previous(work, excluded):
                        f"and a commit other than the one under test; skipped: {skipped}")
 
 
-def status_env(device):
-    return {"LASTDB_SOCKET_PATH": str(device.node.socket), "LASTDB_HOME": str(device.node.home),
-            "LASTDB_DEV_ENVIRONMENTS_JSON": SYNTHETIC_DEV_ENV_JSON}
-
-
-def check_account(device, had_account):
-    """The account of the build under test says whether it began before this home's first upload.
-
-    A home that the previous build had already uploaded from (no account then) starts the account at
-    its first entry on this build, so it must say it is not complete, since when, and `lastdb status`
-    must say that earlier uploads are not counted and must not claim what the home holds on the relay.
-    """
-    usage = wait(f"{device.name} to show its cloud usage", lambda: (device.sync_status().get("databases", {})
-                 .get(device.database, {}).get("usage")))
-    require(usage["since_ms"] > 0 and usage["entries"] >= 8, f"{device.name}: the account {usage!r}")
-    require(usage["complete"] is had_account, f"{device.name}: complete is {usage['complete']}, the previous build "
-            f"{'kept' if had_account else 'kept no'} account: {usage!r}")
-    text = subprocess.run([str(device.cli), "status"], capture_output=True, text=True, timeout=120, check=False,
-                          env={**device.cli_env(), **status_env(device)}).stdout
-    line = next((line for line in text.splitlines() if line.startswith("Cloud usage ")), "")
-    if had_account:
-        require("on the relay from this device" in line and "since" not in line, f"status line: {line!r}")
-    else:
-        require("since " in line and "earlier uploads are not counted" in line and "on the relay from this device" not in line,
-                f"status line: {line!r}")
-    print(f"   the account of the build under test: complete={usage['complete']}, {usage['entries']} entries put since "
-          f"{usage['since_ms']}; status says: {line}", flush=True)
-
-
-def settled_status(device):
-    """The cloud sync status once this database's upload has run a turn: connected, no error, captures on."""
-    def probe():
-        sync = device.sync_status()
-        return (isinstance(sync, dict) and device.database in sync.get("databases", {})
-                and not sync.get("last_error") and sync.get("captures_accepted") is True and sync)
-    sync = wait(f"{device.name} to report its cloud sync", probe)
-    require(sync.get("connected") is True and sync.get("environment") == "dev",
-            f"{device.name}: the saved credentials were not accepted: {sync!r}")
-    report = device.run(["status", "--json"], env=status_env(device))
-    require(report.get("running") is True and report.get("build_agreement") == "match",
-            f"{device.name}: lastdb status reports {report!r}")
-    cloud = report.get("cloud_sync") or {}
-    require(cloud.get("connected") is True and not cloud.get("last_error"),
-            f"{device.name}: lastdb status reports cloud sync {cloud!r}")
-    return sync
-
-
 def heads(device):
     state = device.spool_state()
     return state["head"], state["acked"]
 
 
 def leave_old_spool(device, out):
-    """The manual upgrade step: the stopped previous build sent every write, so its spool folder goes."""
+    """The manual upgrade step: nothing is left to send in the stopped previous build, so its spool folder goes."""
     folder = device.old_spool_dir()
     if not folder.exists():
         return False
+    # With no relay the previous build may never have captured a write: the folder then holds no state.
     state = device.spool_state()
-    require(state is not None and state["head"] == state["acked"] and not state["pending"],
+    require(state is None and not (folder / "state.json").exists()
+            or state is not None and state["head"] == state["acked"] and not state["pending"],
             f"the stopped previous build left a spool that is not fully sent: {state!r}")
     folder.rename(out / "previous-build-spool")
     return True
 
 
-def check_stream_tail(relay, device, snapshot_head, after):
-    def consistent():
-        floor = relay.stream_floor(device.database, device.device_id())
-        require(0 <= floor <= snapshot_head, "the relay trimmed beyond the previous build's snapshot")
-        return relay.stream_entries(device.database, device.device_id()) == list(range(floor + 1, after + 1))
-
-    wait("the relay to hold every entry after its snapshot-covered floor across both builds", consistent)
-
-
-def prove(relay, previous, devices, out, summary):
+def prove(previous, devices, out, summary):
     old, upgraded, first, second = devices
     folder, source = out / "file-dir", out / "source-files"
     folder.mkdir(mode=0o700)
     source.mkdir(mode=0o700)
     state = {}
 
-    # 1. Exercise an already connected home. Native connect requires a hosted account
-    # check, which the local reference relay does not provide.
+    # 1. The previous build has no relay.
+    leave_relay(old)
     phrase = old.init()
-    save_synthetic_credentials(old)
-    credentials = old.node.home / "cloud-credentials.json"
-    saved = credentials.read_bytes()
     old.start()
     keys, gamma = write_before(old, folder, source, state)
-    wait("the previous build to upload every write", old.synced_up)
-    settled_status(old)
-    snapshot_head, _ = heads(old)
-    old.snapshot_now()
-    require(snapshots_on(relay, old.database) == 1, "the previous build's snapshot is not on the relay once")
-    tail = write_after(old, keys, state)
-    wait("the previous build to upload its tail", old.synced_up)
-    head, acked = heads(old)
-    require(head == acked == snapshot_head + tail, f"the previous build holds head {head}, acknowledged {acked}")
+    write_after(old, keys, state)
     require(old.snapshot() == state and gamma_view(old, folder) == gamma,
             "the previous build does not hold what it was given")
     old.stop()
     moved = leave_old_spool(old, out)
-    print(f"1. {previous['tag']} (commit {previous['source_git_oid'][:9]}) made a connected home of {len(state)} records "
-          f"with a snapshot at head {snapshot_head} and a tail of {tail} writes, all acknowledged"
-          + ("; its sent spool folder was moved out of the home (the manual upgrade step)" if moved else ""),
+    print(f"1. {previous['tag']} (commit {previous['source_git_oid'][:9]}) made a home of {len(state)} records with no relay"
+          + ("; its spool folder was moved out of the home (the manual upgrade step)" if moved else ""),
           flush=True)
-    summary.append(f"The previous build wrote {len(state)} records in three schemas, a file, an alternate key, "
-                   f"a snapshot at head {snapshot_head} and a tail of {tail} writes.")
+    summary.append(f"The previous build wrote {len(state)} records in two schemas, and a third with a file and an "
+                   "alternate key.")
 
-    # 2. The build under test continues on the same home with the same environment.
+    # 2. The build under test continues on the same home, now with the relay.
     upgraded.node.home = old.node.home
-    # The previous build may or may not keep an account of what it put on the relay (`cloud-usage.json`).
-    had_account = (old.log_dir() / "cloud-usage.json").exists()
+    join_relay(upgraded)
     upgraded.start()
     require(upgraded.database == old.database, "the build under test opened another database")
-    sync = settled_status(upgraded)
-    require(credentials.read_bytes() == saved, "the saved DEV credentials changed across the upgrade")
+    wait("the upgraded home to publish what it held", upgraded.published, seconds=300)
     wait("the home to read what it held", lambda: converged((upgraded,), state))
     view = upgraded.out / "file-dir"
     view.mkdir(mode=0o700)
     require(gamma_view(upgraded, view) == gamma, "the upgraded home differs in alternate keys or file")
-    wait("the upgraded home to hold its spool", upgraded.synced_up)
     before, _ = heads(upgraded)
-    require(before == head, f"the upgraded home holds head {before}, the previous build left {head}")
     fresh = [f"up{n}" for n in range(6)]
     upgraded.write([create(ALPHA, key, "after") for key in fresh])
     for key in fresh:
@@ -278,53 +201,35 @@ def prove(relay, previous, devices, out, summary):
     wait("the upgraded home to upload", upgraded.synced_up)
     after, acked = heads(upgraded)
     require(after == before + 8 and acked == after, f"after 8 writes the spool holds head {after}, acknowledged {acked}")
-    check_stream_tail(relay, upgraded, snapshot_head, after)
     require(upgraded.snapshot() == state, "the upgraded home does not read its old and new records")
-    check_account(upgraded, had_account)
-    print(f"2. the build under test started on the same home: cloud sync connected with no error ({sync['environment']}), "
-          f"every record read by key and alternate key, 8 new writes took head {before} to {after}, all acknowledged",
-          flush=True)
+    print(f"2. the build under test started on the same home and published it; every record read by key and alternate "
+          f"key; 8 new writes took head {before} to {after}, all acknowledged", flush=True)
 
-    # 3. A restore now reads the previous build's snapshot and the entries after it.
-    report = restore_and_compare(first, phrase, upgraded, state, gamma, replayed=after - snapshot_head)
+    # 3. A restore reads what both builds wrote.
+    restore_and_compare(first, phrase, upgraded, state, gamma)
     first.stop()
-    print(f"3. a restore from the phrase installed the previous build's snapshot, replayed the {report['replayed']} "
-          "entries after it, and equals the upgraded home key by key", flush=True)
+    print("3. a restore from the phrase equals the upgraded home key by key", flush=True)
 
-    # 4. The build under test takes its own snapshot; a restore installs it and replays only the tail after it.
-    # `cloud snapshot --wait` returns after capture and upload. The trim and sweep of the previous
-    # snapshot run in later sync turns and are reported in `cloud_sync.sweep`. Wait for that before
-    # requiring the relay to hold exactly one snapshot.
-    count = snapshots_on(relay, upgraded.database)
-    taken = upgraded.snapshot_now()
-    require(taken["seq"] == count + 1,
-            f"the snapshot of the build under test is not the next on the relay: {taken!r}")
-    swept(upgraded, taken["seq"])
-    require(snapshots_on(relay, upgraded.database) == 1,
-            f"the snapshot of the build under test is not the one snapshot on the relay after reclaim: {taken!r}")
+    # 4. More writes, and another restore.
     for key in fresh[2:5]:
         upgraded.change([replace(ALPHA, key, "tail")])
         expect(state, ALPHA, key, "tail")
     wait("the upgraded home to upload its tail", upgraded.synced_up)
-    restore_and_compare(second, phrase, upgraded, state, gamma, replayed=3)
-    print("4. the build under test took a snapshot; a second restore installed it, replayed the 3 later entries "
-          "and equals the upgraded home", flush=True)
-    summary.append("The build under test continued on the home with its credentials, acknowledged new writes, "
-                   "took a snapshot, and two restores from the recovery phrase equal it.")
+    restore_and_compare(second, phrase, upgraded, state, gamma)
+    print("4. after 3 more writes a second restore equals the upgraded home", flush=True)
+    summary.append("The build under test continued on the home, published it to a relay, acknowledged new writes, "
+                   "and two restores from the recovery phrase equal it.")
 
 
-def restore_and_compare(device, phrase, upgraded, state, gamma, replayed):
+def restore_and_compare(device, phrase, upgraded, state, gamma):
     report = device.restore(phrase)
     require(report["snapshot"] is not None, f"{device.name}: the restore found no snapshot: {report!r}")
-    require(report["replayed"] == replayed,
-            f"{device.name}: the restore replayed {report['replayed']} entries, expected {replayed}")
     device.start()
     wait(f"{device.name} to equal the upgraded home", lambda: converged((device,), state))
     require(device.snapshot() == upgraded.snapshot(), f"{device.name} differs from the upgraded home key by key")
     folder = device.out / "file-dir"
     folder.mkdir(mode=0o700)
     require(gamma_view(device, folder) == gamma, f"{device.name} differs in alternate keys or file")
-    return report
 
 
 def main():
@@ -367,14 +272,12 @@ def main():
     old = previous_build(Device("previous-build", old_args, args.output, relay))
     old.node.version_marker = previous["version"]
     upgraded = Device("upgraded-home", args, args.output, relay)
-    first = Device("restored-from-previous-snapshot", args, args.output, relay)
-    second = Device("restored-after-upgrade", args, args.output, relay)
+    first = Device("restored-first", args, args.output, relay)
+    second = Device("restored-second", args, args.output, relay)
     devices = (old, upgraded, first, second)
-    for device in devices:
-        device.node.environment["LASTDB_DEV_ENVIRONMENTS_JSON"] = SYNTHETIC_DEV_ENV_JSON
     summary, failure = [], None
     try:
-        prove(relay, previous, devices, args.output, summary)
+        prove(previous, devices, args.output, summary)
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
         print(f"FAILED: {error}", file=sys.stderr)

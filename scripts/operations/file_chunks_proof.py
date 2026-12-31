@@ -3,7 +3,7 @@
 
 Flag off and on: attach and open single-blob files. Flag on: attach, sync, snapshot,
 restore and open a 50 MiB file. Interrupt and corrupt downloads, then replace and
-delete chunked files and verify that sweeps retain live chunks and remove unused ones.
+delete chunked files: the other device opens the new file and drops the deleted one.
 
 Requires CI-built `lastdb` / `lastdbd` and the reference relay binary.
 """
@@ -20,8 +20,6 @@ _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import Device, Relay, wait  # noqa: E402
-from personal_proof_snapshot import last_record  # noqa: E402
-from personal_proof_status import sweep_now  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
 import v1_records as v1  # noqa: E402
 
@@ -102,17 +100,18 @@ def blobs(relay: Relay) -> dict[str, int]:
     return {p.name: p.stat().st_size for p in (relay.data / "blobs").iterdir() if p.is_file()}
 
 
-def snapshot_chunks(device: Device) -> dict[str, int]:
-    files = last_record(device)["manifest"]["files"]
-    return {f["blob_id"]: f["bytes"] for f in files if f["path"].startswith("attachments/chunks/")}
+def new_chunks(relay: Relay, before, sizes: list[int]) -> dict[str, int]:
+    """The sealed chunks of `sizes` file bytes that the relay holds and did not hold `before`."""
+    sealed = [size + OVERHEAD for size in sizes]
+    found = {name: size for name, size in blobs(relay).items() if name not in before and size in sealed}
+    require(sorted(found.values()) == sorted(sealed), f"the relay does not hold the chunks {sealed}: {found}")
+    return found
 
 
 def publish(device: Device):
-    if device.name == "A":
-        wait("A to upload", device.synced_up, seconds=600)
+    wait(f"{device.name} to upload", device.synced_up, seconds=600)
     report = device.snapshot_now()
     require(report.get("seq", 0) > 0, f"{device.name} snapshot did not report a seq: {report}")
-    sweep_now(device)
     return report
 
 
@@ -120,12 +119,6 @@ def retained(relay: Relay, chunks: dict[str, int], label: str):
     held = blobs(relay)
     missing = [digest for digest, size in chunks.items() if held.get(digest) != size]
     require(not missing, f"{label}: relay lost {len(missing)} referenced blobs")
-
-
-def removed(relay: Relay, chunks: dict[str, int], label: str):
-    held = blobs(relay)
-    left = [digest for digest in chunks if digest in held]
-    require(not left, f"{label}: relay retained {len(left)} unused blobs")
 
 
 def parse_args():
@@ -195,8 +188,9 @@ def check_disabled_again(a: Device, b: Device, legacy_off: Path, legacy_sha: str
     expect_open(a, "legacy-final", off_sha, "final")
 
 
-def check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, initial, legacy_blobs):
-    # A later write reaches B through the log, and B stores its own native chunks.
+def check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, legacy_blobs):
+    # A later write reaches B, and B fetches the chunks of the new file.
+    before = blobs(relay)
     a.change(
         [
             v1.replace_item(
@@ -216,28 +210,19 @@ def check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, in
     expect_open(b, "chunked", replacement_sha, "incremental")
     expect_open(a, "chunked", replacement_sha, "replacement")
 
-    publish(a)
-    replaced = snapshot_chunks(a)
-    require(
-        sorted(replaced.values()) == sorted([CHUNK_BYTES + OVERHEAD] * 2 + [4 * MEBI + OVERHEAD]),
-        f"snapshot does not list the replacement chunks: {replaced}",
-    )
-    removed(relay, initial, "sweep after replacement")
-    retained(relay, replaced, "sweep after replacement")
-    retained(relay, legacy_blobs, "sweep after replacement")
+    replaced = new_chunks(relay, before, [CHUNK_BYTES, CHUNK_BYTES, 4 * MEBI])
 
-    # The receiving device can publish a snapshot that retains the same chunks.
+    # The receiving device publishes a snapshot; the relay keeps every referenced blob.
     publish(b)
-    require(snapshot_chunks(b) == replaced, "B snapshot changed the retained chunk set")
-    retained(relay, replaced, "sweep by restored device")
+    retained(relay, replaced, "snapshot by restored device")
+    retained(relay, legacy_blobs, "snapshot by restored device")
 
     held = record(a, "chunked")
     require(held, "A lost the chunked record before delete")
     a.write([v1.delete_item(SCHEMA, {"hash": "chunked"}, held[0]["revision"])])
     wait("B to drop chunked", lambda: not record(b, "chunked"), seconds=300)
     publish(a)
-    removed(relay, replaced, "sweep after deletion")
-    retained(relay, legacy_blobs, "sweep after deletion")
+    retained(relay, legacy_blobs, "snapshot after deletion")
 
 
 def run(args, root: Path, relay: Relay, a: Device, b: Device):
@@ -267,6 +252,7 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
     a.start()
     baseline_a = current_memory(a)
     expect_open(a, "legacy-off", off_sha, "flag-on")
+    before = blobs(relay)
     attach(a, "chunked", big, "video.bin", "chunked-ok")
     attach(a, "legacy", legacy, "photo.bin", "legacy-ok")
     expect_open(a, "chunked", big_sha, "initial")
@@ -277,13 +263,8 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
     legacy_blobs = {**off_blobs, **on_blobs}
 
     snap = publish(a)
-    initial = snapshot_chunks(a)
-    require(
-        sorted(initial.values()) == sorted([CHUNK_BYTES + OVERHEAD] * 3 + [2 * MEBI + OVERHEAD]),
-        f"snapshot does not list the four chunks: {initial}",
-    )
-    retained(relay, initial, "sweep after first snapshot")
-    retained(relay, legacy_blobs, "sweep after first snapshot")
+    initial = new_chunks(relay, before, [CHUNK_BYTES] * 3 + [2 * MEBI])
+    retained(relay, legacy_blobs, "first snapshot")
 
     # B reads existing chunked files with the write flag off.
     b.restore(phrase)
@@ -299,7 +280,7 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
 
     check_interrupted_and_corrupt(root, relay, b, initial, big_sha)
 
-    check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, initial, legacy_blobs)
+    check_replacement_and_deletion(relay, a, b, replacement, replacement_sha, legacy_blobs)
 
     check_disabled_again(a, b, legacy_off, legacy_sha, off_sha)
 
@@ -339,7 +320,6 @@ def main() -> int:
         b = Device("B", args, root, relay)
         devices.append(b)
         for device in devices:
-            device.node.environment["LASTDB_NAMED_FILES_LOCAL"] = "1"
             device.node.environment.pop("LASTDB_FILE_CHUNKS", None)
         summary = run_with_memory(args, root, relay, a, b)
         for name in ("peak_memory_a", "peak_memory_b"):

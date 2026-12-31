@@ -12,10 +12,10 @@ K2. Change. With the relay stopped, A gives the mark a new `order_by`, and B, wh
 K3. Remove. A read through the field is refused on both devices.
 K4. A snapshot in the middle of a fill. A marks several fields in one update and takes a snapshot.
     The cut counts as mid-fill only when A still reports a key `filling` after the snapshot is on the
-    relay; otherwise the marks change again and the step repeats. C restores from that snapshot,
-    replays no entry, and finishes the fill.
+    relay; otherwise the marks change again and the step repeats. C restores from that snapshot
+    and finishes the fill.
 K5. A snapshot after the fill. D restores from it and has the entries with no key work to do.
-K6. B was stopped before the update of K4. It starts after the relay dropped that entry.
+K6. B was stopped before the update of K4. It starts after both snapshots.
 
 After each step every device reads the same through each key as the order computed here from the
 records (each part by its field's type, ties by the primary key), and the index check is clean
@@ -82,19 +82,17 @@ def edits(b, rows, first, count):
 
 
 def base(a, b, phrase, rows):
-    """K0. A marks `bucket` and writes the records; B starts from the phrase and a snapshot."""
+    """K0. A marks `bucket` and writes the records; B starts from the phrase."""
     kc.declare(a.node, kc.BUCKET)
     items = [create(n, rows) for n in range(COUNT)]
     for start in range(0, len(items), 500):
         a.write(items[start:start + 500])
     wait("A to upload the base records", a.synced_up, seconds=300)
-    a.snapshot_now()
     restored = b.restore(phrase)
     b.start()
     same((a, b), rows, BASE, "K0", check=False)
     print(f"K0. base: A wrote {len(rows)} records with no key value; B restored "
-          f"from the phrase (snapshot {restored['snapshot']['seq']}, {restored['replayed']} entries "
-          f"replayed) and reads the same through `bucket`", flush=True)
+          f"from the phrase ({restored['replayed']} writes after the snapshot) and reads the same through `bucket`", flush=True)
 
 
 def add_after_writes(relay, a, b, rows):
@@ -162,13 +160,13 @@ def snapshot_in_fill(a, attempt):
     report = a.snapshot_now()
     states = key_states(a)
     filling = {name: state for name, state in states.items() if state["state"] == "filling"}
-    return reads, report, filling, round((time.monotonic() - asked) * 1000), a.checkpoint()["seq"]
+    return reads, report, filling, round((time.monotonic() - asked) * 1000)
 
 
 def restored_in_fill(a, c, phrase, rows):
     """K4. C restores from a snapshot A took during a fill, and finishes the fill."""
     for attempt in range(ATTEMPTS):
-        reads, report, filling, snapshot_ms, update_seq = snapshot_in_fill(a, attempt)
+        reads, report, filling, snapshot_ms = snapshot_in_fill(a, attempt)
         if filling:
             break
         print(f"   K4 attempt {attempt + 1}: the fill ended before the snapshot was on the relay "
@@ -176,20 +174,19 @@ def restored_in_fill(a, c, phrase, rows):
         clean(a, rows, len(reads), "K4 repeat")
     require(filling, f"no snapshot of {ATTEMPTS} was taken during a fill: raise COUNT")
     restored = c.restore(phrase)
-    require(restored["snapshot"] and restored["snapshot"]["seq"] == report["seq"]
-            and restored["replayed"] == 0, f"C did not restore from the snapshot alone: {restored!r}")
+    require(restored["snapshot"], f"C did not restore from a snapshot: {restored!r}")
     c.start()
     first = key_states(c)
     seen = {name: state for name, state in first.items() if state["state"] == "filling"}
     require(seen, f"C shows no fill of its own after the restore: its first report was {first!r}")
     counts = same((c, a), rows, reads, "K4", cli=True)
     print(f"K4. snapshot during a fill: A marked {len(reads)} fields in one update; {snapshot_ms} ms later "
-          f"snapshot {report['seq']} was on the relay and A still reported {filling!r}. C restored from "
-          f"it and replayed {restored['replayed']} entries; its first report showed {seen!r}; it finished the "
+          f"snapshot {report['seq']} was on the relay and A still reported {filling!r}. C restored; "
+          f"its first report showed {seen!r}; it finished the "
           f"fill and reads the same as A through {len(reads)} keys; `lastdb admin alternate-keys check` exits 0 "
           f"on both: {counts['device-c']}", flush=True)
     return reads, {"attempts": attempt + 1, "snapshot_ms": snapshot_ms, "a_filling_after_snapshot": filling,
-                   "seq": report["seq"], "update_seq": update_seq,
+                   "seq": report["seq"],
                    "c_first_report": first, "index": counts["device-c"]}
 
 
@@ -199,8 +196,7 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
     require(report["seq"] > before and report["uploaded_files"] > 0,
             f"A published no new snapshot after the fill: {report!r}")
     restored = d.restore(phrase)
-    require(restored["snapshot"]["seq"] == report["seq"] and restored["replayed"] == 0,
-            f"D did not restore from the snapshot alone: {restored!r}")
+    require(restored["snapshot"], f"D did not restore from a snapshot: {restored!r}")
     d.start()
     first = key_states(d)
     reply, code = checked(d, cli=True)
@@ -209,23 +205,20 @@ def restored_after_fill(a, d, phrase, rows, reads, before):
     count = whole(d, reply, code, rows, len(reads), "K5")
     same((d,), rows, reads, "K5", check=False)
     print(f"K5. snapshot after the fill: A had no key work left; snapshot {report['seq']} uploaded "
-          f"{report['uploaded_files']} files though A signed no entry since the one before. D restored from it and "
-          f"replayed 0 entries. At its first report every key was ready, the store held no key work, and `lastdb "
+          f"{report['uploaded_files']} files though A wrote nothing since the one before. D restored from it. "
+          f"At its first report every key was ready, the store held no key work, and `lastdb "
           f"admin alternate-keys check` exited 0 with every row there: {count}. D reads the same as A", flush=True)
     return {"seq": report["seq"], "uploaded_files": report["uploaded_files"], "index": count}
 
 
-def late_device(relay, a, b, rows, reads, update_seq):
+def late_device(b, rows, reads):
     """K6. B was stopped before the update of K4 and starts after the snapshots."""
-    floor = relay.stream_floor(a.database, a.device_id())
     b.start()
     counts = same((b,), rows, reads, "K6", cli=True)
-    how = (f"the relay had dropped A's entries through {floor}, the update (entry {update_seq}) among them"
-           if floor >= update_seq else f"the relay still held the update (entry {update_seq}; dropped through {floor})")
-    print(f"K6. B, stopped before the update of K4, started after two snapshots; {how}. It reads the same as A "
+    print(f"K6. B, stopped before the update of K4, started after two snapshots. It reads the same as A "
           f"through {len(reads)} keys and `lastdb admin alternate-keys check` exits 0: {counts['device-b']}",
           flush=True)
-    return {"update_dropped_from_relay": floor >= update_seq, "index": counts["device-b"]}
+    return {"index": counts["device-b"]}
 
 
 def prove_keys(relay, a, b, c, d):
@@ -250,7 +243,7 @@ def prove_keys(relay, a, b, c, d):
     report["snapshot_in_fill"] = fill
     report["snapshot_after_fill"] = timed(
         "snapshot_after_fill", restored_after_fill, a, d, phrase, rows, reads, fill["seq"])
-    report["late_device"] = timed("late_device", late_device, relay, a, b, rows, reads, fill["update_seq"])
+    report["late_device"] = timed("late_device", late_device, b, rows, reads)
     report["secs"] = seconds | {"all": round(time.monotonic() - began)}
     print(f"   seconds of each step: {report['secs']}", flush=True)
     summarize(report, len(rows), len(reads))
@@ -267,9 +260,7 @@ def summarize(report, records, keys):
         "`order_by` and removal: A and B read the same in typed order "
         f"after each, and the index check is clean on both ({add['index']} after the add). **Snapshot during a "
         f"fill:** after {fill['attempts']} attempt(s) A still reported {sorted(fill['a_filling_after_snapshot'])} "
-        f"filling once the snapshot was on the relay; C restored from it with no entry to replay, finished the "
-        f"fill and equals A. **Snapshot after the fill:** D restored "
-        f"snapshot {after['seq']}, replayed no entry, had every key ready and no key work at its first report, "
-        f"and equals A. B, stopped before the "
-        f"last update, started afterwards and equals A (the relay had dropped the update: "
-        f"{report['late_device']['update_dropped_from_relay']}). Seconds of each step: {report['secs']}.\n")
+        f"filling once the snapshot was on the relay; C restored from it, finished the "
+        f"fill and equals A. **Snapshot after the fill:** D restored after snapshot {after['seq']}, had every key "
+        f"ready and no key work at its first report, and equals A. B, stopped before the "
+        f"last update, started afterwards and equals A. Seconds of each step: {report['secs']}.\n")

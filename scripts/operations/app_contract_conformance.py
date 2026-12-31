@@ -21,10 +21,10 @@ Three rounds prove the behavior `restart`: every case on the started node, then 
 clean stop and start, then again after a crash (SIGKILL). After each start the records of the
 earlier rounds are read before anything new is written.
 
-The `shared-` behaviors need several nodes and a relay. Their case is LastDB's own shared database
-proof (shared_database_proof.py): a publisher and its members as real nodes that sync through the
-relay at --relay-url, every call on the app socket. It runs when --relay-url is given. A run without
-a relay proves the one-node behaviors and names the ones it did not run; --all refuses that.
+The `shared-` behaviors need several nodes and a relay. Their case is app_contract_shared.py: an owner
+and its members as real nodes that sync through a local relay, every call on the app socket. It runs
+when --relay-bin is given. A run without a relay proves the one-node behaviors and names the ones it
+did not run; --all refuses that.
 
 Every exchange is checked against the API contract (scripts/lib/lastdb_contract.py, through
 harness.send_unix_request): every reply against the response of its status, and every request
@@ -34,7 +34,7 @@ The check fails when a behavior has no case and when a case has no behavior. Whe
 on a build that passed this check, add the missing behavior and its case. Do not run the app here.
 
   --daemon/--cli                        the build under test (CI, every PR and main push)
-  --relay-url/--relay-data/--all        with --daemon/--cli: also the `shared-` behaviors, on that relay
+  --relay-bin/--all                     with --daemon/--cli: also the `shared-` behaviors, on a relay of this binary
   --bundle/--manifest/--version/--source  the packaged release bundle (nightly and stable)
 
 Synthetic data only. No real home is read, no cloud, no registry, no app repository.
@@ -53,13 +53,14 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent), str(_OPS.parent / "release")]
 from v1_records import contract  # noqa: E402
 from app_contract_cases import APP, CASES, App, cleanup_launcher_dirs, manifests, require  # noqa: E402
 from app_contract_cases_tier1 import tier1_manifests  # noqa: E402
+import app_contract_shared  # noqa: E402
 
 
 SURFACE = _OPS.parents[1] / "contracts" / "snapshots" / "lastdb-api-surface.json"
 # A round's name is part of a field name the sample app adds in that round.
 ROUNDS = ("first", "clean", "crash")
-# The behaviors that need several nodes and a relay, and the proof of this repository that is their case.
-RELAY_CASES = {"shared-write": "shared_database_proof.py", "shared-read": "shared_database_proof.py"}
+# The behaviors that need several nodes and a relay.
+RELAY_CASES = app_contract_shared.BEHAVIORS
 
 
 def promised():
@@ -122,21 +123,16 @@ def run(node, say=print):
 
 
 def run_shared(args, say=print):
-    """Prove the `shared-` behaviors: the shared database proof on real nodes and the relay."""
+    """Prove the `shared-` behaviors: an owner and its members on real nodes and a relay."""
     behaviors = promised()
-    for script in sorted(set(RELAY_CASES.values())):
-        ids = sorted(name for name, case in RELAY_CASES.items() if case == script)
-        command = [sys.executable, str(_OPS / script), "--daemon", str(args.daemon), "--cli", str(args.cli),
-                   "--relay-url", args.relay_url, "--revision", args.revision or "unknown",
-                   "--output", str(args.output / "shared")]
-        if args.relay_data is not None:
-            command += ["--relay-data", str(args.relay_data)]
-        if subprocess.run(command, check=False).returncode != 0:
-            named = ", ".join(f"`{name}`" for name in ids)
-            raise RuntimeError(f"app contract behavior {named} does not hold: {script} failed (its output is above)")
-        for name in ids:
-            say(f"  {name}: {behaviors[name]}")
-    return sorted(RELAY_CASES)
+    try:
+        proven = app_contract_shared.run(args)
+    except Exception as error:
+        named = ", ".join(f"`{name}`" for name in RELAY_CASES)
+        raise RuntimeError(f"app contract behavior {named} does not hold: {error}") from error
+    for name in proven:
+        say(f"  {name}: {behaviors[name]}")
+    return proven
 
 
 def attempt(behavior, when, check, app, tag, kept):
@@ -158,9 +154,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--version")
     parser.add_argument("--source")
-    parser.add_argument("--relay-url", help="a relay for the `shared-` behaviors (CI: a reference_relay of the run)")
-    parser.add_argument("--relay-data", type=Path, help="the data directory of that reference relay")
-    parser.add_argument("--revision", help="the source revision, for the shared database proof")
+    parser.add_argument("--relay-bin", type=Path, help="a reference_relay binary, for the `shared-` behaviors")
+    parser.add_argument("--revision", default="unknown", help="the source revision, for the `shared-` behaviors")
     parser.add_argument("--all", action="store_true", help="fail unless every promised behavior ran")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -168,8 +163,8 @@ def main():
     if packaged != (args.manifest is not None and args.version is not None and args.source is not None) \
             or packaged == (args.daemon is not None and args.cli is not None):
         parser.error("give --daemon and --cli, or --bundle, --manifest, --version and --source")
-    if args.relay_url is None and args.all or args.relay_url is not None and packaged:
-        parser.error("--all needs --relay-url, and --relay-url needs --daemon and --cli")
+    if args.relay_bin is None and args.all or args.relay_bin is not None and packaged:
+        parser.error("--all needs --relay-bin, and --relay-bin needs --daemon and --cli")
     args.output.mkdir(parents=True, exist_ok=True)
     version = args.version if packaged else build_version(args.daemon)
     node = OwnedNode(Path(tempfile.mkdtemp(prefix="ldb-rel-", dir="/tmp")), args.output, version)
@@ -186,7 +181,7 @@ def main():
     result.update(version=version, packaged=packaged, daemon_stopped=True, home_removed=True)
     line = (f"App contract conformance passed on {version}: {len(result['behaviors'])} behaviors, "
             "each after a start, a clean restart and a crash")
-    if args.relay_url is not None:
+    if args.relay_bin is not None:
         shared = run_shared(args)
         result["behaviors"], result["needs_relay"] = sorted(result["behaviors"] + shared), []
         line += f"; {len(shared)} shared database behaviors on real nodes and a relay."

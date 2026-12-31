@@ -24,12 +24,9 @@ paths = [
   "lastdb_node/src/log_sync/",
   "reference_relay/",
   "relay_probe/",
-  "scripts/operations/frame_tool.py",
   "scripts/operations/personal_proof*.py",
-  "scripts/operations/shared_proof*.py",
-  "scripts/operations/shared_database_proof.py",
+  "scripts/operations/member_node.py",
   "scripts/operations/pause_resume*.py",
-  "scripts/operations/snapshot_restore_proof.py",
   "contracts/lastdb_api/",
   "lastdb_node/src/bin/lastdb/",
 ]
@@ -339,21 +336,6 @@ match = "exact"
 path = "contracts/mutation_log/src/ids.rs"
 name = "node_key"
 reason = "`NodeKey` is the type of every node's public key (signer, owner, grantee, member); the retired name is the field, not the type."
-
-[[exception]]
-path = "scripts/operations/personal_proof_deployed.py"
-name = "node_key"
-reason = "A summary key (`publisher_node_key`) that lastdb-infra scripts/ops/audit_relay_storage.py reads."
-
-[[exception]]
-path = "scripts/operations/personal_proof_deployed.py"
-name = "device_id"
-reason = "A summary key (`streams[].device_id`) that lastdb-infra scripts/ops/audit_relay_storage.py reads."
-
-[[exception]]
-path = "scripts/operations/personal_proof_deployed.py"
-name = "head_hash"
-reason = "A summary key (`streams[].head_hash`) that lastdb-infra scripts/ops/audit_relay_storage.py reads."
 
 [[exception]]
 path = "scripts/operations/personal_proof_keys.py"

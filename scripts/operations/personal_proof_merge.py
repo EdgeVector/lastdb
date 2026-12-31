@@ -1,4 +1,4 @@
-"""Step 22 of the personal database proof: a record and its file, written on several devices at once.
+"""Step 8 of the personal database proof: a record and its file, written on several devices at once.
 
 A record has three parts that a write can set on its own: the fields, the file and the inline
 file. A write that names no file keeps the file of the record. The newest write to each part
@@ -384,7 +384,7 @@ def epoch_declarations_and_lowered_floor_converge(merge, a, b, c):
 
 
 def prove_merge(relay, a, b, c, out):
-    """22. Fields and files written on several devices at once end the same on every device."""
+    """8. Fields and files written on several devices at once end the same on every device."""
     merge = Merge(relay, (a, b, c), out)
     system_seed(a.node, definition(ZETA, "Hash", FIELDS, description_prefix="Personal proof "))
     for fn in (file_under_a_later_edit, two_creates, delete_under_a_later_edit, clear_under_a_later_edit):
@@ -393,7 +393,7 @@ def prove_merge(relay, a, b, c, out):
                out_of_order_drop_reconciles_records, epoch_declarations_and_lowered_floor_converge):
         fn(merge, a, b, c)
     wait("A, B and C to upload", lambda: a.synced_up() and b.synced_up() and c.synced_up())
-    print("22. A record and its file written on two and three devices at once ended the same on every "
+    print("8. A record and its file written on two and three devices at once ended the same on every "
           "device: the newest text, the file of the newest attachment write, and schema conflicts converged", flush=True)
     return {"cases": ["file under a later edit", "file while an edit waits", "two creates", "delete under a later edit",
                       "clear under a later edit", "schema conflicts do not stall", "late loser preserves evolved records",

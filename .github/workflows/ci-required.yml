@@ -450,9 +450,8 @@ jobs:
           python3 scripts/ci/route_versions.py --base "$base"
 
   alternate_keys:
-    # The one-node proofs of native alternate keys. They ran inside `shared_nodes` until that job
-    # passed ten minutes (613 s on main at f00921864). The proof on several devices is part `keys`
-    # of `personal_nodes`.
+    # The one-node proofs of native alternate keys. The proof on several devices is part `keys`
+    # of `personal_nodes` (log-sync-proofs.yml).
     name: alternate keys on one real node
     runs-on: ubuntu-24.04
     timeout-minutes: 30
