@@ -53,11 +53,11 @@ pub(super) async fn snapshot_request(
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, Error> {
     require_owner(ctx, "backup snapshot is owner-only")?;
-    Ok(backup_snapshot_post(body, host).await?)
+    Ok(backup_snapshot_post(&body, host)?)
 }
 
-async fn backup_snapshot_post(
-    body: BackupSnapshotRequest,
+fn backup_snapshot_post(
+    body: &BackupSnapshotRequest,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, HostError> {
     if !crate::cloud::sync_enabled(&host.home) {

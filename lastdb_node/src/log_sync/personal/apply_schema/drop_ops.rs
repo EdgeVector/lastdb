@@ -1,6 +1,6 @@
 //! Remote schema drops, fence-field reconciliation, and deterministic replay receipts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use fold_db::fold_db_core::mutation_manager::{
     LogRow, ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,
@@ -196,7 +196,6 @@ async fn commit_drop_tx(
                             name,
                             (stamp, old_drop),
                             &win_rec.records,
-                            &BTreeMap::new(),
                             (
                                 &win_rec.synthetic_tombstones,
                                 &win_rec.live_synthetic_subslots,

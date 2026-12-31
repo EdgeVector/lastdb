@@ -51,13 +51,8 @@ class Mailbox(BaseHTTPRequestHandler):
             self._send(413, b'{"field":"size.max"}')
             return
         key = "m/" + body["address"]
-        port = self.server.server_address[1]
-        payload = json.dumps({
-            "url": f"http://127.0.0.1:{port}/{key}",
-            "expires_in_seconds": 300,
-            "key": key,
-        }).encode()
-        self._send(200, payload)
+        url = f"http://127.0.0.1:{self.server.server_address[1]}/{key}"
+        self._send(200, json.dumps({"url": url, "expires_in_seconds": 300, "key": key}).encode())
 
     def do_PUT(self):
         key = self.path.lstrip("/")
@@ -268,9 +263,7 @@ def prepare(cli, publisher, owner):
 
 def publish(node):
     """Send what the node wrote: a paired device starts from what the owner published."""
-    reply = node.call(
-        "/api/system/prepare-stop",
-        {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
+    reply = node.call("/api/system/prepare-stop", {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
     node.call("/api/system/prepare-stop/cancel", method="POST")
     require(reply.get("detail") == "uploaded the spool", f"prepare-stop: {reply!r}")
 

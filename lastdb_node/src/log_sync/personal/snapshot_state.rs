@@ -1,17 +1,13 @@
 //! What a snapshot leaves on disk beside the sync state, and the requests for one.
 //!
 //! `snapshot-request` holds the nonce of a request that waits, `snapshot-result`
-//! the answer to the last request, `snapshot-error` why it failed, and
-//! `snapshot-last.json` the manifest and positions of the last snapshot this
-//! device published.
+//! the answer to the last request, and `snapshot-error` why it failed.
 //! None of them is part of the store, so a restored device starts with none.
 
 use std::path::Path;
 
-use mutation_log::{GrantState, Operation, SnapshotThrough};
+use mutation_log::{GrantState, Operation};
 
-use super::snapshot_disk_codec::last_from_disk;
-use super::snapshot_manifest::Manifest;
 use crate::host::cloud_sync::disk_convert;
 use crate::host::Host;
 use crate::profile::private_fs as disk;
@@ -20,18 +16,6 @@ pub(super) const LAST_LIMIT: usize = relay_protocol::MANIFEST_LIMIT as usize + 1
 
 /// What a published snapshot looked like. It is also the answer to a request.
 pub(super) use disk_format::dto_sync::SnapshotReportFile as Report;
-
-/// The last snapshot this device published, kept beside the request files. It is
-/// not part of the store, so a restored device starts with none.
-pub(super) struct Last {
-    /// The sequence number of this device's own stream at the cut.
-    pub(super) seq: u64,
-    /// Relay origin (`scheme://host[:port]`) where `manifest` was uploaded.
-    pub(super) relay: Option<String>,
-    pub(super) through: Vec<SnapshotThrough>,
-    pub(super) manifest: Manifest,
-    pub(super) report: Report,
-}
 
 pub(super) fn dir(home: &Path, database_id: &str) -> std::path::PathBuf {
     home.join(disk_format::layout::LOG_SYNC_DIR)
@@ -238,24 +222,4 @@ pub(crate) fn status(
     nonce: &str,
 ) -> Result<lastdb_api::BackupSnapshotGetReply, String> {
     SNAPSHOT.state(host, selector, nonce)
-}
-
-pub(super) fn load_last(home: &Path, database_id: &str) -> Result<Option<Last>, String> {
-    let Some(bytes) = disk::read_limited(
-        &file_of(
-            home,
-            database_id,
-            disk_format::layout::LOG_SYNC_SNAPSHOT_LAST_FILE,
-        ),
-        LAST_LIMIT,
-    )
-    .map_err(|_| "cannot read the last snapshot record".to_owned())?
-    else {
-        return Ok(None);
-    };
-    let wire: disk_format::dto_sync::SnapshotLastFile = serde_json::from_slice(&bytes)
-        .map_err(|_| "the last snapshot record is invalid".to_owned())?;
-    last_from_disk(wire)
-        .map(Some)
-        .map_err(|_| "the last snapshot record is invalid".to_owned())
 }

@@ -48,3 +48,4 @@ pub mod soft_restart;
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
 pub mod usage;
 pub mod version;
+pub(crate) mod worker;

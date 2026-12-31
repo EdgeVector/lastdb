@@ -52,7 +52,7 @@ impl Node {
         let directory = Directory::open(&host.home).map_err(|e| e.to_string())?;
         let device = registration_device(&directory)?;
         let pair = Arc::clone(&host.keypair);
-        let (key, registered) = super::run_on_worker(self.runtime(), async move {
+        let (key, registered) = crate::worker::run_on_worker(self.runtime(), async move {
             cloud::register_native_device(env, &pair, &device).await
         })?;
         if registered != account.as_str() {

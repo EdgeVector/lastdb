@@ -4,9 +4,9 @@
 //! covers only the writes present in this cut. A routine snapshot holds the gate only to
 //! set the state aside (`synced_cut`).
 
-use super::{accepted, prearm};
+use super::accepted;
 use crate::storage::disk_pack::{
-    admit, map, physical::V2Home, run_blocking, PackRuntime, CAS_DIR, LAYOUT_FILE, RUN_DIR,
+    admit, map, physical::V2Home, PackRuntime, CAS_DIR, LAYOUT_FILE, RUN_DIR,
 };
 use crate::storage::error::{StorageError, StorageResult};
 use crate::storage::format::metadata::{Metadata, ReplayStreamHead};
@@ -46,8 +46,6 @@ pub struct DatabaseSnapshot {
     marker: File,
     main: RunSnapshot,
     record_view: (Arc<RunHome>, RunRoot),
-    initial_cas: Option<(Arc<RunHome>, RunRoot)>,
-    pub(super) originals: crate::storage::local_file_ref::Originals,
     files: RunSnapshot,
     omitted: std::sync::OnceLock<std::collections::BTreeMap<String, LiveFileRef>>,
     files_root: PathBuf,
@@ -101,63 +99,22 @@ impl PackRuntime {
         Ok(())
     }
 
-    /// Preserve a home that held data before it began to capture writes, as the cut of its
-    /// first snapshot. Call it once at boot, before any write is accepted. It does nothing for
-    /// a home that captured from its birth, for a restore, and once a write is in the spool.
+    /// Record that a home held data before it began to capture writes. Call it once at boot,
+    /// before any write is accepted. It does nothing for a home that captured from its birth,
+    /// for a restore, and once a write is in the spool.
     ///
-    /// The cut is taken under the write gate with the spool empty, so every later write is in
-    /// the spool and none is in the cut twice.
-    ///
-    /// `live`: the first snapshot of this home is a cut of the live store (Direct Sync), which
-    /// holds the earlier data, so nothing is preserved here.
-    pub async fn begin_first_snapshot(
-        self: &Arc<Self>,
-        key: zeroize::Zeroizing<[u8; 32]>,
-        live: bool,
-    ) -> StorageResult<()> {
+    /// The first snapshot is a cut of the live store, which holds the earlier data.
+    pub async fn begin_first_snapshot(self: &Arc<Self>) -> StorageResult<()> {
         let Some(log) = &self.accepted else {
             return Ok(());
         };
-        let status = log.status();
-        if !status.gap && !status.snapshot_required {
-            // Nothing is owed. A cut left by a kill between the accepted first snapshot and
-            // its removal is removed now.
-            return prearm::release(&self.physical);
-        }
-        if self.fresh_initialization_pending() {
+        if self.fresh_initialization_pending() || !awaits_first_snapshot(log.status()) {
             return Ok(());
         }
-        if live && awaits_first_snapshot(status) {
-            let held = self.physical.current_root().frontiers().total;
-            return self
-                .note_accepted_snapshot(held)
-                .await
-                .map_err(accepted::storage);
-        }
-        let interrupted_recut = log.is_unstarted_initial()
-            && !prearm::has_ready(&self.physical)
-            && (status.head > 0 || status.gap);
-        if !awaits_first_snapshot(status) && !interrupted_recut {
-            return Ok(());
-        }
-        self.flush_native().await?;
-        let _write = self.enter_write().await;
-        let runtime = Arc::clone(self);
-        run_blocking(move || {
-            let Some(log) = &runtime.accepted else {
-                return Ok(());
-            };
-            if awaits_first_snapshot(log.status()) {
-                return prearm::stage_and_pin(&runtime, log, &key);
-            }
-            if log.is_unstarted_initial() && !prearm::has_ready(&runtime.physical) {
-                return prearm::recut_and_pin(&runtime, log, &key);
-            }
-            Err(StorageError::invalid(
-                "a write was captured before the first snapshot was preserved",
-            ))
-        })
-        .await
+        let held = self.physical.current_root().frontiers().total;
+        self.note_accepted_snapshot(held)
+            .await
+            .map_err(accepted::storage)
     }
 
     /// Seal the commit log and finish pending merges on both the main and file run homes, so a
@@ -179,84 +136,6 @@ impl PackRuntime {
             }
         }
         Ok(())
-    }
-
-    /// Settle both run homes, replace the preserved first-snapshot cut with the live files, and
-    /// clear the unsent local spool entries now baked into that cut. The caller must first verify
-    /// that the relay holds no device streams or stream-covering snapshot yet.
-    pub async fn recut_initial_snapshot(
-        self: &Arc<Self>,
-        key: zeroize::Zeroizing<[u8; 32]>,
-    ) -> StorageResult<bool> {
-        let runtime = Arc::clone(self);
-        run_blocking(move || runtime.settle_runs()).await?;
-        let _write = self.enter_write().await;
-        if self.requires_recovery() {
-            return Err(StorageError::invalid(
-                "database snapshot requires a healthy writer",
-            ));
-        }
-        let Some(log) = &self.accepted else {
-            return Ok(false);
-        };
-        if !log.is_unstarted_initial() {
-            return Ok(false);
-        }
-        let runtime = Arc::clone(self);
-        run_blocking(move || {
-            let Some(log) = &runtime.accepted else {
-                return Ok(false);
-            };
-            if !log.is_unstarted_initial() {
-                return Ok(false);
-            }
-            prearm::recut_and_pin(&runtime, log, &key)?;
-            Ok(true)
-        })
-        .await
-    }
-
-    /// Open the files preserved by [`Self::begin_first_snapshot`]. `None` when this home needs
-    /// no first snapshot or has lost its cut. The caller must check that the relay holds no
-    /// snapshot of this owner yet.
-    pub async fn capture_initial_snapshot(
-        self: &Arc<Self>,
-        key: zeroize::Zeroizing<[u8; 32]>,
-    ) -> StorageResult<Option<DatabaseSnapshot>> {
-        // The preserved files do not change with later writes, so opening them needs no gate.
-        let write = self.enter_write().await;
-        let status = self.accepted_status();
-        drop(write);
-        if self.requires_recovery() || status.gap || !status.snapshot_required || status.acked != 0
-        {
-            return Ok(None);
-        }
-        let runtime = Arc::clone(self);
-        let snapshot = run_blocking(move || {
-            let Some(cut) = prearm::open(&runtime.physical, &key)? else {
-                return Ok(None);
-            };
-            laststore::flush_drive(runtime.physical.path()).map_err(map)?;
-            Ok(Some(cut))
-        })
-        .await?;
-        if snapshot
-            .as_ref()
-            .is_some_and(|cut| cut.native_frontier != status.opened_frontier)
-        {
-            return Err(StorageError::invalid(
-                "initial snapshot does not match the capture frontier",
-            ));
-        }
-        Ok(snapshot)
-    }
-
-    /// Remove the local first-snapshot cut after its snapshot entry was accepted.
-    pub fn release_initial_snapshot(&self) -> StorageResult<()> {
-        if self.accepted_status().snapshot_required {
-            return Err(StorageError::invalid("initial snapshot is still required"));
-        }
-        prearm::release(&self.physical)
     }
 
     /// Every head row of the store, in key order.
@@ -301,33 +180,6 @@ fn open_marker(physical: &V2Home) -> StorageResult<File> {
 }
 
 impl DatabaseSnapshot {
-    pub(super) fn from_roots(
-        physical: &V2Home,
-        heads: Vec<(String, ReplayStreamHead)>,
-    ) -> StorageResult<Self> {
-        let marker = open_marker(physical)?;
-        Ok(Self {
-            native_frontier: physical.current_root().frontier(),
-            heads,
-            marker,
-            main: physical.home.snapshot().map_err(map)?,
-            record_view: (Arc::clone(&physical.home), physical.home.current_root()),
-            files: physical.cas.snapshot().map_err(map)?,
-            initial_cas: Some((Arc::clone(&physical.cas), physical.cas.current_root())),
-            originals: std::collections::BTreeMap::new(),
-            omitted: std::sync::OnceLock::new(),
-            files_root: physical.cas.path().to_path_buf(),
-            _files_stage: None,
-        })
-    }
-
-    pub(super) fn source_path(&self, data: &Path, relative: &Path) -> PathBuf {
-        match relative.strip_prefix(CAS_DIR) {
-            Ok(file) => self.files_root.join(file),
-            Err(_) => data.join(relative),
-        }
-    }
-
     /// List the exact original file paths and sizes.
     pub fn files(&self) -> StorageResult<Vec<(PathBuf, u64)>> {
         let mut files = vec![(LAYOUT_FILE.into(), self.marker.metadata()?.len())];

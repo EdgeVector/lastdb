@@ -1,4 +1,4 @@
-//! Snapshot capture and first-snapshot prearm wrappers on [`DbOperations`].
+//! Snapshot capture wrappers on [`DbOperations`].
 
 use super::DbOperations;
 use crate::storage::disk_pack::snapshot::DatabaseSnapshot;
@@ -22,26 +22,9 @@ impl DbOperations {
             .await
     }
 
-    /// Preserve the files of a home that held data before it began to capture writes, as the
-    /// cut of its first snapshot. See [`crate::storage::disk_pack::PackRuntime::begin_first_snapshot`].
-    pub async fn begin_first_snapshot(&self, live: bool) -> StorageResult<()> {
-        self.runtime
-            .begin_first_snapshot(self.record_store.node_key.clone(), live)
-            .await
-    }
-
-    /// Re-cut the preserved first snapshot from the live settled store and clear unsent spool
-    /// entries baked into it. See [`crate::storage::disk_pack::PackRuntime::recut_initial_snapshot`].
-    pub async fn recut_initial_snapshot(&self) -> StorageResult<bool> {
-        self.runtime
-            .recut_initial_snapshot(self.record_store.node_key.clone())
-            .await
-    }
-
-    /// Open the preserved cut of the first snapshot. See [`crate::storage::disk_pack::PackRuntime::capture_initial_snapshot`].
-    pub async fn capture_initial_snapshot(&self) -> StorageResult<Option<DatabaseSnapshot>> {
-        self.runtime
-            .capture_initial_snapshot(self.record_store.node_key.clone())
-            .await
+    /// Record that a home held data before it began to capture writes. See
+    /// [`crate::storage::disk_pack::PackRuntime::begin_first_snapshot`].
+    pub async fn begin_first_snapshot(&self) -> StorageResult<()> {
+        self.runtime.begin_first_snapshot().await
     }
 }

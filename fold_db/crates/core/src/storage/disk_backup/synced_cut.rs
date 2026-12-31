@@ -43,7 +43,7 @@ impl PackRuntime {
             }
             if accepted.snapshot_required {
                 return Err(StorageError::invalid(
-                    "the first snapshot of this home comes from its preserved cut",
+                    "the data this home held before its first write was not recorded",
                 ));
             }
             if accepted.acked != accepted.head {
@@ -95,9 +95,6 @@ impl PackRuntime {
             record_view: (Arc::clone(&physical.home), main.root().clone()),
             main,
             files,
-            // Synced snapshots may already have cloud-only attachments.
-            initial_cas: None,
-            originals: std::collections::BTreeMap::new(),
             omitted: std::sync::OnceLock::new(),
             files_root: physical.cas.path().to_path_buf(),
             _files_stage: None,

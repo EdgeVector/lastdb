@@ -6,15 +6,11 @@ use super::relay::RelayClient;
 
 /// The signed digest and the actual file to stream. A linked attachment
 /// takes its private remote name from the signed write, never its spool path.
-///
-/// Chunk envelopes set `parent_digest` to the transfer-manifest digest named
-/// by `body.file`, so partition/segment upload keeps them with that entry.
 #[derive(Clone, Copy)]
 pub(super) struct UploadFile<'a> {
     pub(super) blob_id: &'a str,
     pub(super) path: &'a Path,
     pub(super) name: Option<&'a str>,
-    pub(super) parent_digest: Option<&'a str>,
 }
 
 /// Upload the sealed files of a log file before the file that names them.

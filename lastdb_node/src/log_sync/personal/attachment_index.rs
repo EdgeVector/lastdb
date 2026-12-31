@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 use super::snapshot_manifest::{FileEntry, Manifest, MANIFEST_LIMIT};
-use crate::log_sync::relay::RelayClient;
 
 pub(super) const VERSION: u32 = relay_protocol::ATTACHMENT_MANIFEST_VERSION;
 pub(super) const MAX_BYTES: u64 =
@@ -198,25 +197,6 @@ fn index_entry(list: &Manifest) -> Result<&FileEntry, String> {
     Ok(entry)
 }
 
-/// Missing bytes allow a publisher to rebuild the index. Readers and cleanup
-/// must instead require the authenticated copy named by the snapshot.
-pub(super) async fn load(
-    client: &RelayClient,
-    db: &str,
-    key: &[u8; 32],
-    list: &Manifest,
-) -> Result<Option<(Vec<Row>, Vec<u8>)>, String> {
-    let entry = index_entry(list)?;
-    let Some(bytes) = client
-        .snapshot_object(db, &entry.blob_id, entry.bytes)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let rows = verify(db, key, list, &bytes)?;
-    Ok(Some((rows, bytes)))
-}
-
 /// Check downloaded or locally staged bytes against the exact manifest before
 /// trusting any reference, including the set of objects retained after trim.
 pub(super) fn verify(
@@ -245,18 +225,6 @@ pub(super) fn verify(
         return Err(INVALID.into());
     }
     Ok(rows)
-}
-
-pub(super) async fn read(
-    client: &RelayClient,
-    db: &str,
-    key: &[u8; 32],
-    list: &Manifest,
-) -> Result<Vec<Row>, String> {
-    Ok(load(client, db, key, list)
-        .await?
-        .ok_or("the snapshot attachment index is missing")?
-        .0)
 }
 
 pub(super) fn include(

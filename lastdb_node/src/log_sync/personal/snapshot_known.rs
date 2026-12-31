@@ -120,19 +120,8 @@ pub(super) fn origin(base: &str) -> String {
     )
 }
 
-/// The relay refused the snapshot: show `message` in the status and hold off new automatic
-/// attempts for [`RETRY`].
-pub(super) fn refused(ctx: &Ctx<'_>, message: &str) {
-    tracing::warn!(target: "lastdbd::log_sync", %message, "snapshot cannot be published");
-    lock().insert(
-        (ctx.host.home.clone(), ctx.database_id.clone()),
-        (Instant::now(), message.to_owned()),
-    );
-    mark(ctx, SnapshotState::Blocked, Some(message.to_owned()));
-}
-
 /// The durable resting state for `database_id` (never `InProgress` or `Blocked`), derived from
-/// `snapshot-known.json` or `snapshot-last.json` so a failed or unchanged retry never poisons
+/// `snapshot-known.json` so a failed or unchanged retry never poisons
 /// status with an earlier transient `Blocked` state.
 pub(super) fn resting_state(home: &Path, database_id: &str) -> (SnapshotState, Option<String>) {
     if let Some(saved) = known(home, database_id) {
@@ -142,13 +131,6 @@ pub(super) fn resting_state(home: &Path, database_id: &str) -> (SnapshotState, O
         ) {
             return (saved.state, None);
         }
-    }
-    if super::snapshot_state::load_last(home, database_id)
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        return (SnapshotState::Published, None);
     }
     (SnapshotState::None, None)
 }

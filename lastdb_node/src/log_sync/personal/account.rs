@@ -3,7 +3,7 @@
 use app_identity_crypto::SigningKey;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fold_db::crypto::unified::{derive, open};
-use mutation_log::{NodeKey, StreamId};
+use mutation_log::NodeKey;
 use relay_protocol::{
     AccountDatabase, AccountDatabases, AccountDatabasesRequest, ACCOUNT_NAME_KEY, ACCOUNT_PAGE,
 };
@@ -13,8 +13,7 @@ use crate::log_sync::relay::RelayClient;
 fn client(base: &str, seed: &[u8; 32]) -> Result<RelayClient, String> {
     let key = SigningKey::from_bytes(seed);
     let signer = NodeKey::from_bytes(key.verifying_key().to_bytes()).to_hex();
-    // Account requests have no stream. Never create a device id just to list.
-    RelayClient::new(base, key, signer, &StreamId::from_bytes([0; 32]))
+    RelayClient::new(base, key, signer)
 }
 
 fn request(id: &str, action: &str) -> AccountDatabasesRequest {

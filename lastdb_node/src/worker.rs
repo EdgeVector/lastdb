@@ -1,16 +1,14 @@
-//! Tokio worker helpers shared by the embedded node.
+//! Tokio workers with the stack that opening a store needs.
 
 use tracing::Instrument as _;
 
-use super::{WORKER_STACK_BYTES, WORKER_THREADS};
-
-pub(super) fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<String>, String> {
-    match relay_url {
-        None => Ok(None),
-        Some(raw) if raw.is_empty() => Ok(None),
-        Some(raw) => crate::cloud::validate_relay_url(&raw).map(Some),
-    }
-}
+// A browser build takes every thread's stack from one shared memory that stops at 1 GiB.
+const WORKER_STACK_BYTES: usize = if cfg!(target_os = "wasi") {
+    8 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
+const WORKER_THREADS: usize = 2;
 
 pub(crate) fn run_on_worker<F, T>(rt: &tokio::runtime::Runtime, future: F) -> Result<T, String>
 where

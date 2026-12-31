@@ -3,7 +3,7 @@
 mod catalog;
 mod hash_seal;
 
-use super::disk_pack::{admit, read::ReadContext, run_node, PackRuntime};
+use super::disk_pack::{admit, read::ReadContext, PackRuntime};
 use super::error::{StorageError, StorageResult};
 pub(in crate::storage) use catalog::LocalFileRefsState;
 use catalog::{
@@ -95,30 +95,6 @@ pub(in crate::storage) type PinnedCatalog = std::sync::Arc<Catalog>;
 /// Call it under the write gate, so the catalog belongs to the pinned records.
 pub(super) fn pinned_catalog(runtime: &PackRuntime) -> StorageResult<PinnedCatalog> {
     runtime.local_file_refs.read_catalog(|| node_dir(runtime))
-}
-
-pub(super) type Originals = std::collections::BTreeMap<String, Entry>;
-
-/// Pin only the encrypted sidecar. Later writes may replace it or prune
-/// entries before the first publication completes.
-pub(super) fn initial_catalog(
-    node: &Path,
-    content_key: &[u8; 32],
-) -> StorageResult<Option<Vec<u8>>> {
-    catalog::read_catalog(node, &run_node::local_refs_key(content_key)).map(|(_, raw)| raw)
-}
-
-/// The catalog uses the records frontier, not the combined records/files frontier.
-pub(super) fn initial_originals(
-    cut: &Path,
-    content_key: &[u8; 32],
-    main_frontier: u64,
-) -> StorageResult<Originals> {
-    let mut catalog = load_catalog(cut, &run_node::local_refs_key(content_key))?;
-    catalog
-        .files
-        .retain(|_, entry| entry.is_live_at(main_frontier));
-    Ok(catalog.files)
 }
 
 /// The space a snapshot needs to seal every local file reference into a private

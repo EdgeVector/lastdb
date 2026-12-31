@@ -62,8 +62,7 @@ pub(super) async fn fetch(
             manifest_bytes,
             &manifest_dest,
         )
-        .await
-        .map_err(String::from)?;
+        .await?;
     for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
         let dest = chunks.join(digest);
         if resume_ok(&dest, digest, bytes) {
@@ -72,8 +71,7 @@ pub(super) async fn fetch(
         let _ = std::fs::remove_file(&dest);
         client
             .blob_get(&ctx.database_id, digest, bytes, &dest)
-            .await
-            .map_err(String::from)?;
+            .await?;
         if !resume_ok(&dest, digest, bytes) {
             let _ = std::fs::remove_file(&dest);
             return Err("a fetched chunk envelope does not match its digest".into());

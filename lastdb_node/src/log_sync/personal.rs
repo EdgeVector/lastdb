@@ -53,7 +53,6 @@ mod outgoing;
 mod permission;
 mod restore;
 mod shared_send;
-mod snapshot_disk_codec;
 mod snapshot_due;
 mod snapshot_known;
 mod snapshot_manifest;
@@ -115,10 +114,6 @@ pub(super) fn chain_head(head: &ReplayStreamHead) -> Result<StreamHead, String> 
 
 pub(super) fn is_retired(error: &str) -> bool {
     forbidden_answer(error).is_some_and(|body| body.field == "retired")
-}
-
-pub(in crate::log_sync) fn is_unborn_403(error: &str) -> bool {
-    forbidden_answer(error).is_some_and(|body| body.field != "retired")
 }
 
 fn forbidden_answer(error: &str) -> Option<relay_protocol::ErrorAnswer> {

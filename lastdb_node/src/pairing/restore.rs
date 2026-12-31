@@ -56,8 +56,8 @@ pub(super) async fn copy(
     // be the only thread of its runtime.
     let (done, ended) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let ran = crate::embedded::runtime().and_then(|rt| {
-            crate::embedded::run_on_worker(&rt, async move { build(&folder, &seed, account).await })
+        let ran = crate::worker::runtime().and_then(|rt| {
+            crate::worker::run_on_worker(&rt, async move { build(&folder, &seed, account).await })
         });
         let _ = done.send(ran);
     });
@@ -119,16 +119,16 @@ impl Restored {
         rename(&self.folder.join(R2_MODE), &home.join(R2_MODE))?;
         std::fs::File::open(home)
             .and_then(|folder| folder.sync_all())
-            .map_err(failed)
+            .map_err(|error| failed(&error))
     }
 }
 
-fn failed(error: std::io::Error) -> String {
+fn failed(error: &std::io::Error) -> String {
     format!("the copied databases could not be put in place: {error}")
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), String> {
-    std::fs::rename(from, to).map_err(failed)
+    std::fs::rename(from, to).map_err(|error| failed(&error))
 }
 
 /// Remove a file or a folder. Nothing there is not an error.
@@ -139,16 +139,16 @@ fn remove(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     };
-    removed.map_err(failed)
+    removed.map_err(|error| failed(&error))
 }
 
 /// The names in a folder of the home. LastDB gives each of its files a name that is text.
 fn names(folder: &Path) -> Result<Vec<String>, String> {
     std::fs::read_dir(folder)
-        .map_err(failed)?
+        .map_err(|error| failed(&error))?
         .filter_map(|entry| match entry {
             Ok(entry) => entry.file_name().into_string().ok().map(Ok),
-            Err(error) => Some(Err(failed(error))),
+            Err(error) => Some(Err(failed(&error))),
         })
         .collect()
 }

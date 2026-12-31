@@ -2,7 +2,6 @@
 
 pub mod accepted;
 mod files;
-pub(in crate::storage) mod prearm;
 
 use crate::storage::error::{StorageError, StorageResult};
 use std::sync::atomic::{AtomicBool, Ordering};

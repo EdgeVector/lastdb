@@ -32,7 +32,6 @@ mod social;
 mod social_file;
 #[cfg(feature = "embedded")]
 mod sync_turn;
-mod worker;
 
 #[cfg(feature = "embedded")]
 pub use crate::log_sync::{DatabaseSync, SyncOutcome, SyncReport};
@@ -67,17 +66,9 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use crate::host::{lock_home, HomeLock, Host};
-use worker::normalize_relay_url;
-pub(crate) use worker::{run_on_worker, runtime};
+use crate::worker::run_on_worker;
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-// A browser build takes every thread's stack from one shared memory that stops at 1 GiB.
-pub(super) const WORKER_STACK_BYTES: usize = if cfg!(target_os = "wasi") {
-    8 * 1024 * 1024
-} else {
-    64 * 1024 * 1024
-};
-pub(super) const WORKER_THREADS: usize = 2;
 
 /// One open home. The lock is held until this value is dropped.
 pub struct Node {

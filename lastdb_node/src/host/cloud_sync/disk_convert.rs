@@ -3,10 +3,10 @@
 
 use disk_format::dto_sync::{
     AsyncOpResultFile, CloudUsageCountsFile, SnapshotKnownFile, SnapshotKnownState,
-    SnapshotReportFile, SweepLastFile,
+    SnapshotReportFile,
 };
 
-use super::types::{CloudUsage, SnapshotState, SnapshotStatus, SweepStatus};
+use super::types::{CloudUsage, SnapshotState, SnapshotStatus};
 
 pub(crate) fn snapshot_state_from_disk(state: SnapshotKnownState) -> SnapshotState {
     match state {
@@ -59,50 +59,6 @@ pub(crate) fn snapshot_to_disk(status: &SnapshotStatus) -> SnapshotKnownFile {
     }
 }
 
-pub(crate) fn sweep_from_disk(file: SweepLastFile) -> SweepStatus {
-    SweepStatus {
-        swept_at_ms: file.swept_at_ms,
-        seq: file.seq,
-        snapshot_files: file.snapshot_files,
-        snapshot_bytes: file.snapshot_bytes,
-        snapshot_blobs: file.snapshot_blobs,
-        snapshot_blob_bytes: file.snapshot_blob_bytes,
-        manifest_bytes: file.manifest_bytes,
-        named_files: file.named_files,
-        named_bytes: file.named_bytes,
-        missing_files: file.missing_files,
-        entries: file.entries,
-        entry_bytes: file.entry_bytes,
-        cloud_files: file.cloud_files,
-        cloud_bytes: file.cloud_bytes,
-        dropped_files: file.dropped_files,
-        released_bytes: file.released_bytes,
-        message: file.message,
-    }
-}
-
-pub(crate) fn sweep_to_disk(status: &SweepStatus) -> SweepLastFile {
-    SweepLastFile {
-        swept_at_ms: status.swept_at_ms,
-        seq: status.seq,
-        snapshot_files: status.snapshot_files,
-        snapshot_bytes: status.snapshot_bytes,
-        snapshot_blobs: status.snapshot_blobs,
-        snapshot_blob_bytes: status.snapshot_blob_bytes,
-        manifest_bytes: status.manifest_bytes,
-        named_files: status.named_files,
-        named_bytes: status.named_bytes,
-        missing_files: status.missing_files,
-        entries: status.entries,
-        entry_bytes: status.entry_bytes,
-        cloud_files: status.cloud_files,
-        cloud_bytes: status.cloud_bytes,
-        dropped_files: status.dropped_files,
-        released_bytes: status.released_bytes,
-        message: status.message.clone(),
-    }
-}
-
 pub(crate) fn usage_from_disk(file: &CloudUsageCountsFile) -> CloudUsage {
     CloudUsage {
         entries: file.entries,
@@ -131,15 +87,6 @@ impl AsyncReport for SnapshotReportFile {
         AsyncOpResultFile::Snapshot {
             request: request.to_owned(),
             report: self.clone(),
-        }
-    }
-}
-
-impl AsyncReport for SweepLastFile {
-    fn result(&self, request: &str) -> AsyncOpResultFile {
-        AsyncOpResultFile::Sweep {
-            request: request.to_owned(),
-            report: Box::new(self.clone()),
         }
     }
 }

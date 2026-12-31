@@ -1,6 +1,6 @@
 //! Atomic in-transaction commit for planned remote schema puts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
 use fold_db::schema::types::{Schema, SchemaError};
@@ -194,7 +194,6 @@ async fn apply_window(
             name,
             (new_drop, old_drop),
             &win_rec.records,
-            &BTreeMap::new(),
             (
                 &win_rec.synthetic_tombstones,
                 &win_rec.live_synthetic_subslots,

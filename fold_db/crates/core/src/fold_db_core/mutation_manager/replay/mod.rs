@@ -6,8 +6,6 @@ mod records;
 mod records_parts;
 mod recover;
 mod saved_fields;
-mod snapshot_recover;
-mod snapshot_subslots;
 mod stream;
 mod validate_recover;
 mod window_recover;

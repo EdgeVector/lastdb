@@ -3,7 +3,6 @@
 use std::fmt;
 use std::io;
 use std::io::IsTerminal;
-#[cfg(not(feature = "embedded"))]
 use std::path::Path;
 
 pub const LAST_BOOT_ERROR_FILE: &str = disk_format::layout::LAST_BOOT_ERROR_FILE;

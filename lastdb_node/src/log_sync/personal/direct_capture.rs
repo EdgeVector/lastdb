@@ -118,7 +118,11 @@ pub(super) async fn capture(
     let generation = progress.generation.clone();
     let roster_revision = roster.revision;
     let (cut, manifest, links) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let live = if links { cut.live_file_refs()? } else { None };
+        let live = if links {
+            Some(cut.live_file_refs()?)
+        } else {
+            None
+        };
         let (files, linked) = if links {
             let named = live.as_ref().is_some_and(|files| !files.is_empty());
             snapshot_manifest::cloud_inventory(&cut, named)?

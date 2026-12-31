@@ -144,8 +144,6 @@ pub(super) struct Transfer {
     pub(super) file: EntryFile,
     pub(super) name: Option<String>,
     pub(super) linked: bool,
-    /// Manifest digest (`body.file`) when this transfer is a chunk envelope.
-    pub(super) parent_digest: Option<String>,
 }
 
 impl Transfer {
@@ -154,7 +152,6 @@ impl Transfer {
             blob_id: &self.file.sha256,
             path: &self.file.path,
             name: self.name.as_deref(),
-            parent_digest: self.parent_digest.as_deref(),
         }
     }
 }
@@ -177,7 +174,6 @@ pub(super) async fn stage(
             file,
             name: None,
             linked: false,
-            parent_digest: None,
         })
         .collect();
     if files.is_empty() {
@@ -216,16 +212,6 @@ fn stage_blocking(
         };
         let digest = body.file.as_ref().ok_or(MISMATCH)?.to_hex();
         by_digest.insert(digest, entry);
-    }
-    // Bind each digest-only extra to the nearest preceding primary digest.
-    let mut current_parent: Option<String> = None;
-    for transfer in files.iter_mut() {
-        if by_digest.contains_key(&transfer.file.sha256) {
-            current_parent = Some(transfer.file.sha256.clone());
-            transfer.parent_digest = None;
-        } else {
-            transfer.parent_digest = current_parent.clone();
-        }
     }
     if !named {
         return Ok(());

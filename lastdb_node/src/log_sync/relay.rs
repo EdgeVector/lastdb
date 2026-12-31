@@ -21,7 +21,6 @@ pub(super) struct RelayClient {
     pub(super) host: String,
     pub(super) signing_key: SigningKey,
     pub(super) signer_hex: String,
-    pub(super) stream: String,
     pub(super) http: reqwest::Client,
     /// Presigned upload client: no total/read timeout (watched by `blob_transfer`), no idle pool.
     pub(super) transfer: reqwest::Client,
@@ -42,7 +41,6 @@ impl RelayClient {
         base: &str,
         signing_key: SigningKey,
         signer_hex: String,
-        stream: &mutation_log::StreamId,
     ) -> Result<Self, String> {
         // trace-egress: public — relay gates by grants; node key only in signed headers.
         let http = reqwest::Client::builder()
@@ -66,7 +64,6 @@ impl RelayClient {
             host,
             signing_key,
             signer_hex,
-            stream: stream.to_string(),
             http,
             transfer,
             download,
@@ -79,8 +76,7 @@ impl RelayClient {
         let signing_key = SigningKey::from_bytes(&host.keypair.secret_key_bytes());
         let signer_hex =
             mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
-        let stream = super::device::device_id(&host.home)?;
-        let mut client = Self::new(base, signing_key, signer_hex, &stream)?;
+        let mut client = Self::new(base, signing_key, signer_hex)?;
         client.refresh_usage(host);
         Ok(client)
     }

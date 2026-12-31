@@ -9,7 +9,7 @@ use fold_db::fold_db_core::FoldDB;
 use fold_db::storage::disk_backup::accepted::UploadIdentity;
 use fold_db::storage::disk_pack::PackRuntime;
 use lastdb_cloud_api::scalar::{AccountId, CloudScope, DecimalU64};
-use mutation_log::{AcceptedMeta, DatabaseId, EntryId, NodeKey, SignedEntry, StreamId};
+use mutation_log::{AcceptedMeta, DatabaseId, EntryId, NodeKey, SignedEntry};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -19,13 +19,9 @@ pub(in crate::log_sync) struct SyncDatabase {
     pub(in crate::log_sync) database_id: String,
     pub(in crate::log_sync) database: DatabaseId,
     pub(in crate::log_sync) identity: AuthorIdentity,
-    pub(in crate::log_sync) node_hex: String,
     pub(in crate::log_sync) owner_hex: String,
     pub(in crate::log_sync) device_hex: String,
     pub(in crate::log_sync) creation_device_hex: String,
-    /// The device id of the stream that holds the `snapshot` entries, and its hex.
-    pub(in crate::log_sync) snapshot_device: StreamId,
-    pub(in crate::log_sync) snapshot_device_hex: String,
     /// The name of this device's stream in the head rows.
     pub(in crate::log_sync) own_stream: String,
     pub(in crate::log_sync) sealer: Sealer,
@@ -61,12 +57,10 @@ pub(in crate::log_sync) fn upload_identity(
 }
 
 /// What the key source of a database gives its sync: the key that must have signed the
-/// creation, the key that seals its entries, and the stream of its `snapshot` entries. These are
-/// data of the database. Every step of the sync is the same for every key source.
+/// creation and the key that seals its entries. These are data of the database. Every step of the sync is the same for every key source.
 struct Keys {
     owner: NodeKey,
     sealer: Sealer,
-    snapshot_device: StreamId,
 }
 
 fn keys_of(
@@ -79,13 +73,10 @@ fn keys_of(
         KeySource::SeedAndId => Keys {
             owner: node,
             sealer: Sealer::for_read_key(id, owned::content_encryption_key(seed, &database.id)?),
-            // The snapshot stream is another stream of the owner: the fixed snapshot stream.
-            snapshot_device: mutation_log::SNAPSHOT_STREAM,
         },
         KeySource::Link { key, owner } => Keys {
             owner: *owner,
             sealer: Sealer::for_read_key(id, key.clone()),
-            snapshot_device: mutation_log::SNAPSHOT_STREAM,
         },
     })
 }
@@ -123,15 +114,12 @@ impl SyncDatabase {
             sealer: keys.sealer,
             owner_hex: keys.owner.to_hex(),
             creation_device_hex: creation_device.to_hex(),
-            snapshot_device: keys.snapshot_device,
-            snapshot_device_hex: keys.snapshot_device.to_hex(),
             own_stream: format!("{node_hex}:{device_hex}"),
             runtime: store.db_ops().native_runtime(),
             store,
             database_id: database.id.clone(),
             database: id,
             identity,
-            node_hex,
             device_hex,
             creation_entry,
             creation,

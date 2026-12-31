@@ -68,20 +68,15 @@ fn read_local(
 
 async fn local(ctx: &Ctx<'_>, pending: Unavailable) -> Result<(Unavailable, Local), String> {
     let item = &pending.item;
-    // The preserved first snapshot may predate edits to this record. Use
-    // only its own local catalog and verify the exact bytes against the cut.
-    let original = if let Some(path) = &item.original {
-        Some(path.clone())
-    } else {
-        let schema = attachment_missing::schema(ctx, item)?;
-        ctx.store
-            .record_file_view(&schema, &item.key)
-            .await
-            .map_err(|_| LOCAL)?
-            .filter(|v| v.path == item.path && v.marker == item.marker)
-            .ok_or(RECUT)?
-            .linked
-    };
+    let schema = attachment_missing::schema(ctx, item)?;
+    let original = ctx
+        .store
+        .record_file_view(&schema, &item.key)
+        .await
+        .map_err(|_| LOCAL)?
+        .filter(|v| v.path == item.path && v.marker == item.marker)
+        .ok_or(RECUT)?
+        .linked;
     let root = snapshot_state::dir(&ctx.host.home, &ctx.database_id);
     let db = ctx.database_id.clone();
     let key = Zeroizing::new(*ctx.sealer.content_key());

@@ -45,25 +45,6 @@ impl CallError {
         self.refusal(404)
             .is_some_and(|answer| answer.code == ErrorCode::NotFound)
     }
-
-    /// True when the relay answered HTTP 403 with code `forbidden`.
-    pub(in crate::log_sync) fn is_forbidden(&self) -> bool {
-        self.refusal(403)
-            .is_some_and(|answer| answer.code == ErrorCode::Forbidden)
-    }
-
-    /// True when the relay answered HTTP 403 `forbidden` with field `retired`.
-    pub(in crate::log_sync) fn is_retired(&self) -> bool {
-        self.refusal(403)
-            .is_some_and(|answer| answer.code == ErrorCode::Forbidden && answer.field == "retired")
-    }
-
-    /// True when billing refused the owner.
-    pub(in crate::log_sync) fn is_payment(&self) -> bool {
-        self.answer.as_ref().is_some_and(|answer| {
-            answer.code == ErrorCode::PaymentRequired || answer.is_payment_failed()
-        }) || crate::host::cloud_sync::is_payment_refusal(&self.message)
-    }
 }
 
 impl From<CallError> for String {
