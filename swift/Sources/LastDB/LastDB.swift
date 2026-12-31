@@ -29,9 +29,9 @@ public final class LastDB: @unchecked Sendable {
 
     /// Open an embedded node off the caller's actor.
     public static func open(_ configuration: Configuration = Configuration()) async throws -> LastDB {
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try Identity.open(configuration)
-        }.value
+        }
     }
 
     /// Persist a 32-byte seed (for example after pairing) and keep it for the next open.
@@ -39,36 +39,22 @@ public final class LastDB: @unchecked Sendable {
         try seedStore.save(seed)
     }
 
-    // MARK: - Lifecycle / sync
+    // MARK: - Lifecycle
 
     public func close() throws { try node.close() }
-    public func syncTick() throws { try node.syncTick() }
-    public func syncChanged() throws -> [String] { try node.syncChanged() }
     public func catchUpInProcess() throws { try node.catchUpInProcess() }
     public func spoolPending() throws -> Bool { try node.spoolPending() }
 
     public func close() async throws {
         let node = self.node
-        try await Task.detached(priority: .userInitiated) { try node.close() }.value
-    }
-
-    public func syncTick() async throws {
-        let node = self.node
-        try await Task.detached(priority: .userInitiated) { try node.syncTick() }.value
-    }
-
-    public func syncChanged() async throws -> [String] {
-        let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
-            try node.syncChanged()
-        }.value
+        try await onNodeThread { try node.close() }
     }
 
     public func catchUpInProcess() async throws {
         let node = self.node
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try node.catchUpInProcess()
-        }.value
+        }
     }
 
     // MARK: - Identity / recovery
@@ -80,16 +66,16 @@ public final class LastDB: @unchecked Sendable {
 
     public func recoveryPhrase() async throws -> String {
         let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             try node.recoveryPhrase()
-        }.value
+        }
     }
 
     public func confirmRecoveryPhrase() async throws {
         let node = self.node
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try node.confirmRecoveryPhrase()
-        }.value
+        }
     }
 
     // MARK: - Databases / simple namespace API
@@ -119,12 +105,12 @@ public final class LastDB: @unchecked Sendable {
 
     public func connectCloud() async throws {
         let node = self.node
-        try await Task.detached(priority: .userInitiated) { try node.connectCloud() }.value
+        try await onNodeThread { try node.connectCloud() }
     }
 
     public func connectDev() async throws {
         let node = self.node
-        try await Task.detached(priority: .userInitiated) { try node.connectDev() }.value
+        try await onNodeThread { try node.connectDev() }
     }
 
     public func shareLink(database: String) throws -> String {
@@ -202,14 +188,14 @@ public enum LastDBRestore {
         databaseIds: [String]
     ) async throws {
         let path = destination.path
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try restoreFromRecoveryPhrase(
                 phrase: phrase,
                 destination: path,
                 relayUrl: relayURL,
                 databaseIds: databaseIds
             )
-        }.value
+        }
     }
 
     /// Restore every owned DEV database through direct R2 into a fresh home.
@@ -232,12 +218,12 @@ public enum LastDBRestore {
         readOrigin: String
     ) async throws {
         let path = destination.path
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try restoreFromRecoveryPhraseDirectR2(
                 phrase: phrase,
                 destination: path,
                 config: DirectR2DevConfig(readOrigin: readOrigin)
             )
-        }.value
+        }
     }
 }

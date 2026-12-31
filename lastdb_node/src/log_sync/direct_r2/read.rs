@@ -5,6 +5,7 @@ use std::time::Duration;
 use cloud_log_storage::{open_object, ObjectKey, StreamEnd, STREAM_END_LIMIT};
 use reqwest::{header, StatusCode, Url};
 
+use super::texts;
 use crate::log_sync::personal::incoming::Checked;
 
 /// A bounded ciphertext download and its opaque provider ETag when present.
@@ -94,12 +95,12 @@ impl DirectRead {
             .header(header::CACHE_CONTROL, "no-cache, no-store")
             .send()
             .await
-            .map_err(|_| "direct R2 read failed; not a genuine miss")?;
+            .map_err(|_| texts::READ_FAILED)?;
         refuse_cached(&response)?;
         match response.status() {
             StatusCode::NOT_FOUND => return Ok(Some(Fetch::Missing)),
             StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
-                return Err("direct R2 read denied; not a genuine miss".into());
+                return Err(texts::READ_DENIED.into());
             }
             StatusCode::OK => {}
             status => {
@@ -120,11 +121,7 @@ impl DirectRead {
             return Ok(None);
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "direct R2 body read failed; not a genuine miss")?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| texts::BODY_FAILED)? {
             if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
                 return Ok(None);
             }

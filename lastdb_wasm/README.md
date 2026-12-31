@@ -17,6 +17,21 @@ functions of module `lastdb_host`: `http_open`, `http_head`, `http_read`, `http_
 
 The page must also hold a Web Lock for as long as a node is open on a home.
 
+## Sync
+
+Nothing syncs until the page asks.
+
+- `{"op": "sync", "budget_ms": 5000}` answers `{"databases": [{"id", "outcome", "reason",
+  "unsent", "more"}], "next_in_ms"}`. `outcome` is `ok`, `offline`, `no_access`,
+  `payment_required`, `link_outdated` or `failed`. Offline is an outcome, not an error.
+- `{"op": "changes", "database", "after"}` answers `{"id", "head", "through", "gap", "changes"}`:
+  the records that changed. Save `id` and `through`. Read everything again when `gap` is true or
+  `id` is not the one you saved.
+- `put_record` answers `{"status": "applied", "revision"}`, or `{"status": "pending",
+  "mutation_id"}` where the node may only propose. `{"op": "write_status", "database",
+  "mutation_id"}` says how the owner decided. `delete_record` answers `not_found`, `deleted` or
+  `pending`.
+
 ## Limits of this build
 
 - File locks always succeed. A second tab is kept out by the page's Web Lock only, and two tasks

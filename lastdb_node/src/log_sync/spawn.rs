@@ -4,11 +4,13 @@
 //! database until the next daemon start or relay change. Its spool and error stay in place.
 //! The turns of a round run side by side ([`round`]).
 
-mod changed;
 mod move_home;
+#[cfg(feature = "embedded")]
+mod once;
 mod retry;
 mod round;
-pub use changed::{note_write, sync_changed, sync_once, Versions};
+#[cfg(feature = "embedded")]
+pub(crate) use once::sync_once;
 use retry::Retries;
 use round::{one_turn, Clients, Repeat};
 

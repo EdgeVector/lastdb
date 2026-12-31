@@ -153,9 +153,10 @@ pub(crate) fn prepare_embedded_environment(home: &Path) {
 }
 
 /// Sync the received databases and retry waiting joins without an account.
-pub(crate) async fn public_turn(host: &Host) {
+/// Returns how the turn of each ended.
+pub(crate) async fn public_turn(host: &Host) -> Vec<(String, Result<(), String>)> {
     if !crate::cloud::sync_enabled(&host.home) {
-        return;
+        return Vec::new();
     }
     let shares: Vec<String> = host
         .owned
@@ -165,24 +166,29 @@ pub(crate) async fn public_turn(host: &Host) {
         .map(|row| row.id.clone())
         .collect();
     futures::stream::iter(shares)
-        .for_each_concurrent(super::TURNS_AT_ONCE, |id| async move {
-            Box::pin(public_step(host, &id)).await;
+        .map(|id| async move {
+            let ended = Box::pin(public_step(host, &id)).await;
+            (id, ended)
         })
-        .await;
+        .buffer_unordered(super::TURNS_AT_ONCE)
+        .collect()
+        .await
 }
 
-async fn public_step(host: &Host, id: &str) {
+async fn public_step(host: &Host, id: &str) -> Result<(), String> {
     if host.databases.waiting_entry(id).is_some() {
         let _ = crate::log_sync::open_waiting(host, id).await;
         if let Some(waiting) = host.databases.waiting().iter().find(|w| w.id == id) {
             super::metrics::trace::failure("public", &waiting.error);
+            return Err(waiting.error.clone());
         }
     } else if host.databases.get(id).is_some() {
-        if let Err(error) = super::public::step(host, id).await {
-            super::metrics::trace::failure("public", &error);
+        super::public::step(host, id).await.inspect_err(|error| {
+            super::metrics::trace::failure("public", error);
             tracing::debug!(target: "lastdbd::log_sync", %error, "a received database is waiting");
-        }
+        })?;
     }
+    Ok(())
 }
 
 /// Sync a Direct Sync home until it stops. Until the owner completes normal DEV enrollment

@@ -25,6 +25,7 @@ pub(crate) mod service;
 pub(in crate::log_sync) mod share;
 mod startup;
 mod supervisor;
+pub(in crate::log_sync) mod texts;
 mod write;
 
 pub use super::personal::direct_snapshot::bootstrap::restore_dev_owner;
@@ -64,7 +65,7 @@ pub(in crate::log_sync) use write::AdmissionError;
 pub use write::{DirectWriter, WriteOutcome};
 
 #[cfg(feature = "embedded")]
-pub(crate) use service::{prepare_embedded, tick_embedded};
+pub(crate) use service::{prepare_embedded, sync_embedded};
 
 /// Database turns that run at once. Each can hold a file of a stream in memory.
 const TURNS_AT_ONCE: usize = 4;

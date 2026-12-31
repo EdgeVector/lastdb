@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use lastdb_node::embedded;
+
 use crate::{FfiError, Node};
 
 /// One database in the registry.
@@ -49,6 +51,41 @@ pub struct RecordWrite {
     pub record_json: String,
     pub file: Option<AttachedBytes>,
     pub inline_file: Option<AttachedBytes>,
+}
+
+/// What became of a write.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WriteResult {
+    /// The record is stored on this device, at this revision.
+    Applied { revision: String },
+    /// This node may only propose changes to the database, and the owner decides. The record
+    /// does not change until then. `write_status` says how it ended.
+    Pending { mutation_id: String },
+}
+
+/// What became of a delete.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DeleteResult {
+    /// The key held no live record.
+    NotFound,
+    Deleted,
+    /// As `WriteResult::Pending`.
+    Pending {
+        mutation_id: String,
+    },
+}
+
+/// What became of a write that waited for the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WriteState {
+    /// Not decided, or the decision has not arrived.
+    Pending,
+    /// The owner took it. Final.
+    Published,
+    /// The owner did not take it. Final.
+    NotAccepted,
+    /// This node proposed nothing under that id.
+    Unknown,
 }
 
 #[uniffi::export]
@@ -100,13 +137,13 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Write one record. Returns its revision.
+    /// Write one record: applied at once, or pending where this node may only propose.
     ///
     /// # Errors
     ///
     /// The schema was not declared for this database, the file's content hash
     /// is not the key, or the write was refused.
-    pub fn put_record(&self, write: RecordWrite) -> Result<String, FfiError> {
+    pub fn put_record(&self, write: RecordWrite) -> Result<WriteResult, FfiError> {
         let RecordWrite {
             database,
             schema,
@@ -127,6 +164,30 @@ impl Node {
                 record_json: &record_json,
                 file,
                 inline,
+            })
+            .map(|written| match written {
+                embedded::WriteResult::Applied { revision } => WriteResult::Applied { revision },
+                embedded::WriteResult::Pending { mutation_id } => {
+                    WriteResult::Pending { mutation_id }
+                }
+            })
+            .map_err(FfiError::node)
+    }
+
+    /// What became of a write that returned `Pending`. The owner's decision arrives with a
+    /// sync; this reads this device only.
+    ///
+    /// # Errors
+    ///
+    /// There is no such database, `mutation_id` is not an id, or the read failed.
+    pub fn write_status(&self, database: &str, mutation_id: &str) -> Result<WriteState, FfiError> {
+        self.inner
+            .write_status(database, mutation_id)
+            .map(|state| match state {
+                embedded::WriteState::Pending => WriteState::Pending,
+                embedded::WriteState::Published => WriteState::Published,
+                embedded::WriteState::NotAccepted => WriteState::NotAccepted,
+                embedded::WriteState::Unknown => WriteState::Unknown,
             })
             .map_err(FfiError::node)
     }
@@ -153,8 +214,7 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Delete the live record at this key (the owner's delete). Returns false
-    /// when the key holds no live record.
+    /// Delete the live record at this key: at once, or pending where this node may only propose.
     ///
     /// # Errors
     ///
@@ -170,9 +230,16 @@ impl Node {
         schema: &str,
         hash: &str,
         range: Option<String>,
-    ) -> Result<bool, FfiError> {
+    ) -> Result<DeleteResult, FfiError> {
         self.inner
             .delete_record(database, schema, hash, range.as_deref())
+            .map(|deleted| match deleted {
+                embedded::DeleteResult::NotFound => DeleteResult::NotFound,
+                embedded::DeleteResult::Deleted => DeleteResult::Deleted,
+                embedded::DeleteResult::Pending { mutation_id } => {
+                    DeleteResult::Pending { mutation_id }
+                }
+            })
             .map_err(FfiError::node)
     }
 

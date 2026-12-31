@@ -2,8 +2,8 @@ import Foundation
 import LastDBUniFFI
 
 extension LastDB {
-    /// Write one record. Returns its revision.
-    public func putRecord(_ write: RecordWrite) throws -> String {
+    /// Write one record: `.applied` at once, or `.pending` where this node may only propose.
+    public func putRecord(_ write: RecordWrite) throws -> WriteResult {
         try node.putRecord(write: write)
     }
 
@@ -17,7 +17,7 @@ extension LastDB {
         file: AttachedBytes? = nil,
         inlineFile: AttachedBytes? = nil,
         encoder: JSONEncoder = JSONEncoder()
-    ) throws -> String {
+    ) throws -> WriteResult {
         let data = try encoder.encode(record)
         guard let json = String(data: data, encoding: .utf8) else {
             throw LastDBError.storage("Encodable record did not produce UTF-8 JSON")
@@ -72,7 +72,7 @@ extension LastDB {
         schema: String,
         hash: String,
         range: String? = nil
-    ) throws -> Bool {
+    ) throws -> DeleteResult {
         try node.deleteRecord(database: database, schema: schema, hash: hash, range: range)
     }
 
@@ -100,11 +100,11 @@ extension LastDB {
 
     // MARK: Async
 
-    public func putRecord(_ write: RecordWrite) async throws -> String {
+    public func putRecord(_ write: RecordWrite) async throws -> WriteResult {
         let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             try node.putRecord(write: write)
-        }.value
+        }
     }
 
     public func getRecord(
@@ -114,9 +114,9 @@ extension LastDB {
         range: String? = nil
     ) async throws -> StoredRecord? {
         let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             try node.getRecord(database: database, schema: schema, hash: hash, range: range)
-        }.value
+        }
     }
 
     public func putRecord<T: Encodable & Sendable>(
@@ -127,9 +127,9 @@ extension LastDB {
         record: T,
         file: AttachedBytes? = nil,
         inlineFile: AttachedBytes? = nil
-    ) async throws -> String {
+    ) async throws -> WriteResult {
         let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             let data = try JSONEncoder().encode(record)
             guard let json = String(data: data, encoding: .utf8) else {
                 throw LastDBError.storage("Encodable record did not produce UTF-8 JSON")
@@ -144,7 +144,7 @@ extension LastDB {
                 inlineFile: inlineFile
             )
             return try node.putRecord(write: write)
-        }.value
+        }
     }
 
     public func getRecord<T: Decodable & Sendable>(
@@ -155,7 +155,7 @@ extension LastDB {
         as type: T.Type = T.self
     ) async throws -> (StoredRecord, T)? {
         let node = self.node
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             guard let stored = try node.getRecord(
                 database: database,
                 schema: schema,
@@ -169,6 +169,6 @@ extension LastDB {
             }
             let value = try JSONDecoder().decode(type, from: data)
             return (stored, value)
-        }.value
+        }
     }
 }

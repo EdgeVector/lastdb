@@ -36,6 +36,7 @@ pub(super) enum Repeat {
     /// The daemon loop: work that arrives does not wait for the slowest turn of the round.
     Yes,
     /// An embedded node asks for exactly one turn of each database.
+    #[cfg(feature = "embedded")]
     No,
 }
 

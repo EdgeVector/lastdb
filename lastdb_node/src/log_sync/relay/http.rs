@@ -13,6 +13,7 @@ use super::http_metrics::record_attempt;
 use relay_protocol::{Endpoint, ErrorAnswer, ErrorCode, LogRead, LogReadRequest};
 
 use super::{CallError, RelayClient};
+use crate::log_sync::direct_r2::texts::{RELAY_BODY, RELAY_REQUEST};
 
 /// Bounded retries with 250/500/1000 ms jittered waits (at most 1.75 s total).
 const RETRIES: u32 = 3;
@@ -154,7 +155,7 @@ impl RelayClient {
                 Err(e) => {
                     record_attempt(path, retried + 1, None, raw.len(), 0);
                     return Err(CallError::transport(format!(
-                        "relay request failed: {}",
+                        "{RELAY_REQUEST}: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
                     )));
                 }
@@ -183,7 +184,7 @@ impl RelayClient {
                 }
                 Err(RelayBodyReadError::Transport(e)) => {
                     return Err(CallError::transport(format!(
-                        "relay response body: {}",
+                        "{RELAY_BODY}: {}",
                         crate::log_sync::blob_transfer::describe(e, &url)
                     )));
                 }

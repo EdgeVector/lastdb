@@ -11,13 +11,13 @@ use zeroize::Zeroizing;
 use crate::host::Host;
 use crate::log_sync::direct_r2::reader::{self, Until};
 use crate::log_sync::direct_r2::share::DirectLink;
+use crate::log_sync::direct_r2::texts::NO_GRANT;
 use crate::log_sync::direct_r2::{member_driver, DirectRead, NavigationCache, OwnerProgress};
 use crate::log_sync::personal::{held, Ctx, TurnOutcome};
 
 const METADATA: Duration = Duration::from_secs(10 * 60);
 /// How long one turn goes on while it finds files to read or to send.
 const STRETCH: Duration = Duration::from_secs(5);
-const NO_GRANT: &str = "waiting for a grant: this node may not read the database";
 
 /// Sync one open database as its member, with the driver that the supervisor uses.
 ///

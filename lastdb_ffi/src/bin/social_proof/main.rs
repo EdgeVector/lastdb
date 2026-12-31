@@ -265,7 +265,7 @@ fn refuse_large_thumbnail(node: &Node, database: &str, original: &[u8]) -> Resul
 
 fn drain(node: &Node) -> Result<(), String> {
     for _ in 0..TURNS {
-        node.sync_tick().map_err(|error| safe(&error.to_string()))?;
+        node.sync(0).map_err(|error| safe(&error.to_string()))?;
         if !node
             .spool_pending()
             .map_err(|error| safe(&error.to_string()))?

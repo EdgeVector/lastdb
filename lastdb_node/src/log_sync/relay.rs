@@ -1,7 +1,6 @@
 //! HTTP client for the relay protocol ([`relay_protocol`]). Entries travel as their frames.
 
 mod call_error;
-mod changed;
 mod discovery;
 mod http;
 mod http_metrics;

@@ -20,6 +20,8 @@ mod page;
 mod share;
 #[cfg(feature = "embedded")]
 mod social;
+#[cfg(feature = "embedded")]
+mod sync;
 pub use direct_r2::{restore_from_recovery_phrase_direct_r2, DirectR2DevConfig};
 #[cfg(feature = "embedded")]
 pub use pairing::{
@@ -30,9 +32,11 @@ pub use pairing::{
 pub use share::SignedGrant;
 #[cfg(feature = "embedded")]
 pub use social::{
-    restore_from_recovery_phrase, AttachedBytes, DatabaseInfo, RecordAddress, RecordWrite,
-    StoredRecord,
+    restore_from_recovery_phrase, AttachedBytes, DatabaseInfo, DeleteResult, RecordAddress,
+    RecordWrite, StoredRecord, WriteResult, WriteState,
 };
+#[cfg(feature = "embedded")]
+pub use sync::{ChangedRecord, ChangesPage, DatabaseSync, SyncOutcome, SyncReport};
 
 uniffi::setup_scaffolding!();
 
@@ -88,27 +92,6 @@ impl Node {
     /// A database did not flush cleanly before the close timeout.
     pub fn close(&self) -> Result<(), FfiError> {
         self.inner.close().map_err(FfiError::node)
-    }
-
-    /// One sync turn. An embedded build that fell behind catches up in this
-    /// process before returning.
-    ///
-    /// # Errors
-    ///
-    /// The node is closed, or catch-up could not reopen the store.
-    pub fn sync_tick(&self) -> Result<(), FfiError> {
-        self.inner.sync_tick().map_err(FfiError::node)
-    }
-
-    /// One sync turn that skips the databases the relay reports unchanged, and returns the ids of
-    /// the databases whose turn ran: the ones whose records may have changed. A relay that does
-    /// not serve `log.changed` runs and returns every database.
-    ///
-    /// # Errors
-    ///
-    /// The node is closed, or catch-up could not reopen the store.
-    pub fn sync_changed(&self) -> Result<Vec<String>, FfiError> {
-        self.inner.sync_changed().map_err(FfiError::node)
     }
 
     /// Store `body` at `key` in the app namespace `{namespace}/Item`.

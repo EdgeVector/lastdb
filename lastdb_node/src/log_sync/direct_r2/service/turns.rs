@@ -1,6 +1,8 @@
 //! Every database of the home takes its own turns, side by side. Local writes interrupt idle
 //! polling, but only an explicit retry interrupts a refusal.
 
+#[cfg(feature = "embedded")]
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -19,6 +21,8 @@ use super::status::{position, refusal, report_error, CONFLICT, DISCONNECTED, HOL
 use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
 use crate::log_sync::direct_r2::AdmissionError;
+#[cfg(feature = "embedded")]
+use crate::log_sync::sync_report;
 use crate::log_sync::{publish_state, wake, Waited};
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
@@ -276,41 +280,49 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
     }
 }
 
-/// Exactly one turn of every database. Returns those that connected, or the first reason that
-/// an open database could not. A database the account may not store is not such a reason: its
-/// refusal is in the status, as on a relay home, and the turns of the others stand.
+/// Give every database one turn, and one that finds more further turns until `until`. A turn that
+/// started, and the snapshot it cut, run to their end: a turn may be replacing a store.
 #[cfg(feature = "embedded")]
-pub(super) async fn one_round(
+pub(super) async fn sync(
     host: &Host,
     supervisor: &mut DevSupervisor,
-) -> Result<Vec<String>, String> {
+    until: Instant,
+) -> BTreeMap<String, sync_report::Ended> {
     supervisor.refresh(host);
     supervisor.reset_all();
     let mut running = Running::new();
-    let mut done = BTreeSet::new();
-    let mut ran = Vec::new();
-    let mut failed = None;
     let mut uploads = Uploads::new();
-    loop {
-        start_due(host, supervisor, &mut running, &done);
-        let Some(mut ended) = running.next().await else {
-            break;
-        };
+    let mut done = BTreeSet::new();
+    let mut report: BTreeMap<String, sync_report::Ended> = BTreeMap::new();
+    start_due(host, supervisor, &mut running, &done);
+    while let Some(mut ended) = running.next().await {
         start_upload(host, supervisor, &mut ended, &uploads);
-        done.insert(ended.id.clone());
-        match &ended.result {
-            Err(error) if ended.driver.is_none() => {
-                let open = position(host, &ended.id).is_some();
-                if failed.is_none() && open && !error.is_payment() {
-                    failed = Some(error.message.clone());
-                }
-            }
-            _ => ran.push(ended.id.clone()),
+        let id = ended.id.clone();
+        let mut one = match &ended.result {
+            Ok(step) if step.clone_conflict => sync_report::Ended::failed(CONFLICT),
+            Ok(step) => sync_report::Ended::clean(step.wait.is_zero(), step.bundles > 0),
+            Err(error) => sync_report::Ended::of_admission(error),
+        };
+        if !one.more {
+            done.insert(id.clone());
         }
+        if let Some(before) = report.get(&id) {
+            one.moved |= before.moved;
+        }
+        report.insert(id, one);
         finish(host, supervisor, ended);
+        if Instant::now() >= until {
+            done.extend(report.keys().cloned());
+        }
+        start_due(host, supervisor, &mut running, &done);
     }
     while uploads.next().await.is_some() {}
-    failed.map_or(Ok(ran), Err)
+    for id in supervisor.ids() {
+        report
+            .entry(id)
+            .or_insert_with(|| sync_report::Ended::clean(true, false));
+    }
+    report
 }
 
 /// Report a turn that ended and plan the next one of its database.

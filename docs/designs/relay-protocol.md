@@ -806,12 +806,8 @@ Family and Friends) asks once which of them moved instead of running a turn for 
   the database: SHA-256 over sorted `<signer>:<stream>:<head_seq>:<head_entry_id>` lines. It
   changes when any stream gains an entry, and only then. Both relays call the same function.
 - The answer is `{databases: [{database_id, version?}]}` in request order.
-- Only the embedded node uses it (`log_sync::sync_changed`, FFI `Node::sync_changed`), and
-  only on a relay that announced revision 10 on an earlier turn. A database skips its turn
-  when its version equals the version before its last clean turn, it has no local work, and
-  that turn ran less than five minutes ago; the full turn after five minutes renews grants
-  and reads the inbox. A failed `log.changed` (an older relay, 404, a network error) skips
-  nothing. The daemon loop does not use it and is unchanged.
+- No LastDB client calls it now. The embedded node did, until its `sync_changed` call was
+  removed on 2026-12-30.
 
 ## v3 map
 

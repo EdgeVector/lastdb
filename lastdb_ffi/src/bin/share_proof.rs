@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use lastdb_ffi::{Node, RecordWrite};
+use lastdb_ffi::{DeleteResult, Node, RecordWrite, WriteResult, WriteState};
 use serde_json::{Number, Value};
 use sha2::{Digest, Sha256};
 
@@ -259,6 +259,7 @@ fn comment(pair: &Pair) -> Result<(), String> {
         ("social_comment_text", Value::String("nice".into())),
         ("created_at", Value::String("2026-12-11T10:00:00Z".into())),
     ]);
+    let seen = friend.changes(friends, 0).map_err(err)?;
     let pending = put(
         friend,
         friends,
@@ -267,24 +268,39 @@ fn comment(pair: &Pair) -> Result<(), String> {
         Some("c1"),
         &comment,
     )?;
-    if !pending.starts_with("pending:") {
+    let WriteResult::Pending { mutation_id } = pending else {
         return Err("a member's comment was not a proposal".into());
+    };
+    if friend.write_status(friends, &mutation_id).map_err(err)? != WriteState::Pending {
+        return Err("a comment that nobody decided was not pending".into());
     }
     until(friend, "the owner accepted the friend's comment", || {
-        owner.sync_tick().map_err(err)?;
+        owner.sync(0).map_err(err)?;
         read(owner)
     })?;
     drain(owner)?;
     until(friend, "the friend read its accepted comment", || {
         read(friend)
     })?;
+    until(friend, "the friend's comment was published", || {
+        let state = friend.write_status(friends, &mutation_id).map_err(err)?;
+        Ok(state == WriteState::Published)
+    })?;
+    let page = friend.changes(friends, seen.head).map_err(err)?;
+    let named = page
+        .changes
+        .iter()
+        .any(|one| one.schema == "social/Comment" && one.hash.as_deref() == Some(hash.as_str()));
+    if page.id != seen.id || page.gap || !named {
+        return Err("the change list did not name the accepted comment".into());
+    }
     if put(friend, friends, "social/Post", POST, None, &post()).is_ok() {
         return Err("a member changed a record it did not create".into());
     }
-    if !owner
+    let deleted = owner
         .delete_record(friends, "social/Comment", &hash, Some("c1".into()))
-        .map_err(err)?
-    {
+        .map_err(err)?;
+    if deleted != DeleteResult::Deleted {
         return Err("the owner's delete found no comment".into());
     }
     drain(owner)?;
@@ -315,7 +331,7 @@ fn put(
     hash: &str,
     range: Option<&str>,
     record: &AnyJson,
-) -> Result<String, String> {
+) -> Result<WriteResult, String> {
     node.put_record(RecordWrite {
         database: database.to_owned(),
         schema: schema.to_owned(),
@@ -335,7 +351,7 @@ fn until(
     mut done: impl FnMut() -> Result<bool, String>,
 ) -> Result<(), String> {
     for _ in 0..TURNS {
-        node.sync_tick().map_err(err)?;
+        node.sync(0).map_err(err)?;
         if done()? {
             return Ok(());
         }

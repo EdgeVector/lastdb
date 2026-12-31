@@ -67,7 +67,7 @@ For DEV direct-R2, open a home normally with the DEV cloud API as `relayURL`:
 `Configuration(relayURL: "<DEV cloud API>")`. An approved DEV build automatically
 enables Direct Sync for a fresh home and resumes a restored or marked home.
 `directR2ReadOrigin` overrides the DEV read origin. Call `connectDev()`, then
-`syncTick()` / `syncChanged()`. Fresh-device restore uses
+`sync()`. Fresh-device restore uses
 `LastDBRestore.fromRecoveryPhraseDirectR2(...)` or the normal recovery restore.
 Direct Sync needs an environment with a read origin. Only DEV has one.
 
@@ -129,8 +129,8 @@ func demo(cloudRelay: String?) async throws {
 
     if cloudRelay != nil {
         try await db.connectCloud()
-        let changed = try await db.syncChanged()
-        print(changed)
+        let report: SyncReport = try await db.sync()
+        print(report)
     }
 }
 ```
@@ -144,6 +144,48 @@ schema examples.
 
 Async helpers run the blocking native calls on a background task. The same
 operations also have synchronous forms.
+
+## Sync
+
+Nothing syncs until your app calls `sync`. Reads and writes always use this device, so they work
+offline, and a write is stored before the call returns. Call `sync` when the app opens or returns
+to the screen, soon after a write, and on a timer while someone is looking:
+
+```swift
+/// Where the app got to in one database. Keep it between launches.
+struct Position: Codable {
+    var id: String?
+    var through: UInt64 = 0
+}
+
+func refresh(_ db: LastDB, _ database: String, _ position: inout Position) async throws -> Duration {
+    let report: SyncReport = try await db.sync(budget: .seconds(5))
+    // Read the changes even when the sync failed: some of it may have arrived.
+    while true {
+        let page: ChangesPage = try await db.changes(database: database, after: position.through)
+        if page.gap || (position.id != nil && position.id != page.id) {
+            position = Position(id: page.id, through: page.head)
+            // Read everything on screen again.
+            break
+        }
+        for change in page.changes {
+            // Read this one record again: change.schema, change.hash, change.range.
+            print(change)
+        }
+        position = Position(id: page.id, through: page.through)
+        if page.through >= page.head { break }
+    }
+    return .milliseconds(Int64(report.nextInMs))
+}
+```
+
+Each database in the report has an `outcome` (`ok`, `offline`, `noAccess`, `paymentRequired`,
+`linkOutdated`, `failed`), the number of entries the cloud does not have yet (`unsent`), and
+`more` when the time ran out before the work did. Offline is an outcome, not an error.
+`nextInMs` is a hint.
+
+A write returns `.applied(revision:)`, or `.pending(mutationId:)` in a database where this node
+may only propose changes. `writeStatus` says how the owner decided.
 
 ## Storage and keys
 

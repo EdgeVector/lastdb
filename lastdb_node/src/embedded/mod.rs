@@ -7,6 +7,8 @@
 
 mod catch_up;
 #[cfg(feature = "embedded")]
+mod changes;
+#[cfg(feature = "embedded")]
 mod databases;
 #[cfg(feature = "embedded")]
 mod direct_r2;
@@ -35,9 +37,14 @@ mod share;
 mod social;
 #[cfg(feature = "embedded")]
 mod social_file;
+#[cfg(feature = "embedded")]
 mod sync_turn;
 mod worker;
 
+#[cfg(feature = "embedded")]
+pub use crate::log_sync::{DatabaseSync, SyncOutcome, SyncReport};
+#[cfg(feature = "embedded")]
+pub use changes::{ChangedRecord, ChangesPage};
 #[cfg(feature = "embedded")]
 pub use databases::ListedDatabase;
 #[cfg(feature = "embedded")]
@@ -47,6 +54,8 @@ pub use direct_r2::{
 };
 #[cfg(feature = "embedded")]
 pub use mailbox::{MailboxIdentity, OpenedMailbox};
+#[cfg(feature = "embedded")]
+pub use member_write::{DeleteResult, WriteResult, WriteState};
 #[cfg(all(feature = "embedded", target_os = "wasi"))]
 pub use page_signature::RelayQuestion;
 #[cfg(feature = "embedded")]
@@ -89,8 +98,8 @@ pub struct Node {
     #[cfg(feature = "embedded")]
     relay_url: Option<String>,
     host: RwLock<Option<Arc<Host>>>,
-    /// What [`Self::sync_changed`] keeps between turns.
-    versions: std::sync::Mutex<crate::log_sync::Versions>,
+    #[cfg(feature = "embedded")]
+    flight: sync_turn::Flight,
     #[cfg(feature = "embedded")]
     direct: direct_r2::DirectHandle,
     _lock: HomeLock,
@@ -175,7 +184,8 @@ impl Node {
             #[cfg(feature = "embedded")]
             relay_url,
             host: RwLock::new(Some(host)),
-            versions: std::sync::Mutex::default(),
+            #[cfg(feature = "embedded")]
+            flight: sync_turn::Flight::default(),
             #[cfg(feature = "embedded")]
             direct: direct_r2::empty_handle(),
             _lock: lock,
@@ -261,7 +271,7 @@ impl Node {
     }
 
     /// Leave the behind mark the sync loop leaves, without re-exec. The proof
-    /// uses this. A later `catch_up_in_process` or `sync_tick` recovers.
+    /// uses this. A later `catch_up_in_process` or `sync` recovers.
     ///
     /// # Errors
     ///
@@ -337,7 +347,7 @@ impl Node {
             external_seed,
             relay_url,
             host: RwLock::new(Some(host)),
-            versions: std::sync::Mutex::default(),
+            flight: sync_turn::Flight::default(),
             direct: direct_r2::empty_handle(),
             _lock: lock,
         }
