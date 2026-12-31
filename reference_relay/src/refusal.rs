@@ -86,9 +86,7 @@ pub(crate) async fn auth_and_refuse(
     next: Next,
 ) -> Response {
     let path = request.uri().path();
-    if relay_protocol::Route::from_path(path).is_none()
-        && path != relay_protocol::CLOUD_LOG_PUT_PATH
-    {
+    if relay_protocol::Route::from_path(path).is_none() && !crate::cloud_log::is_signed(path) {
         return next.run(request).await;
     }
     if request.method() != Method::POST {

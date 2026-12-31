@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use mutation_log::{DatabaseId, GrantState, SignedEntry};
+use mutation_log::{DatabaseId, GrantState, Grantee, Role, SignedEntry};
 
 pub(crate) use mutation_log::VerifiedCreation as Creation;
 
@@ -51,6 +51,13 @@ impl GrantIndex {
             return;
         };
         dbg.state.apply_grant(body);
+    }
+
+    /// Fold one grant that the owner registered with Direct Sync.
+    pub(crate) fn raise(&mut self, db: &DatabaseId, grantee: Grantee, role: Role, until_ms: u64) {
+        if let Some(dbg) = self.dbs.get_mut(db) {
+            dbg.state.raise(grantee, role, until_ms);
+        }
     }
 
     /// Forget `db`: `database.reset` erased it, so its next creation is a first creation again.

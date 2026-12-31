@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Live DEV end-to-end Direct Sync proof using real daemons and synthetic identities.
+"""End-to-end Direct Sync proof using real daemons and synthetic identities.
+
+It runs on the live DEV service, or with --reference-relay on a relay of this machine.
 
 Binaries must be built with `--features direct-r2-dev`. Each journey and its
 transport verification are recorded in summary.json.
@@ -14,6 +16,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
@@ -194,7 +197,34 @@ def https_origin(value, label):
     return value.rstrip("/")
 
 
+def start_relay(args):
+    """Start the local relay, which is the admission address and the read origin at once."""
+    root = args.output / "relay"
+    root.mkdir(mode=0o700)
+    address = root / "address"
+    with address.open("w") as out, (root / "relay.log").open("w") as log:
+        process = subprocess.Popen(
+            [str(args.reference_relay.resolve()), "--listen", "127.0.0.1:0", "--data-dir", str(root / "data")],
+            stdin=subprocess.DEVNULL, stdout=out, stderr=log)
+    deadline = time.monotonic() + 30
+    while not address.read_text().endswith("\n"):
+        require(process.poll() is None and time.monotonic() < deadline, "the local relay did not start")
+        time.sleep(0.05)
+    args.relay_url = args.read_origin = "http://" + address.read_text().split()[0]
+    return process
+
+
 def configure(args):
+    for name in ("daemon", "cli"):
+        value = getattr(args, name)
+        found = shutil.which(value) if os.sep not in value else value
+        path = Path(found or value).resolve()
+        require(path.is_file() and os.access(path, os.X_OK), f"--{name} is not an executable file")
+        setattr(args, name, str(path))
+    if args.reference_relay is not None:
+        require(args.relay_url is None and args.read_origin is None,
+                "--reference-relay takes no --relay-url or --read-origin")
+        return start_relay(args)
     dev, compiled = dev_configuration()
     args.relay_url = https_origin(args.relay_url, "--relay-url")
     configured = https_origin(dev.get("cloud_api"), "configured DEV cloud API")
@@ -212,12 +242,7 @@ def configure(args):
             "the proof cannot use a production endpoint")
     require(urlsplit(args.read_origin).hostname != urlsplit(args.relay_url).hostname,
             "the R2 read origin must be separate from the relay")
-    for name in ("daemon", "cli"):
-        value = getattr(args, name)
-        found = shutil.which(value) if os.sep not in value else value
-        path = Path(found or value).resolve()
-        require(path.is_file() and os.access(path, os.X_OK), f"--{name} is not an executable file")
-        setattr(args, name, str(path))
+    return None
 
 
 def redact(text, proof):
@@ -326,9 +351,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--daemon", required=True)
     parser.add_argument("--cli", required=True)
-    parser.add_argument("--relay-url", required=True,
+    parser.add_argument("--reference-relay", type=Path, help="run on this relay program instead of live DEV")
+    parser.add_argument("--relay-url",
                         help="configured DEV admission and attachment origin")
-    parser.add_argument("--read-origin", required=True, help="DEV R2 read origin used by every generated node")
+    parser.add_argument("--read-origin", help="DEV R2 read origin used by every generated node")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
@@ -337,10 +363,10 @@ def main():
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     journeys = {name: {"passed": False, "status": "not_run", "direct_r2_read_verified": False}
                 for name, _ in JOURNEYS}
-    proof, failure, cleaned, details = None, None, None, {}
+    proof, relay, failure, cleaned, details = None, None, None, None, {}
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
-        configure(args)
+        relay = configure(args)
         proof = Proof(args)
         run(proof, journeys)
     except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 record failure and clean up
@@ -349,6 +375,11 @@ def main():
     finally:
         if proof is not None:
             cleaned = cleanup(proof, failure is not None)
+        if relay is not None:
+            relay.terminate()
+            relay.wait(timeout=30)
+            if failure is None:
+                shutil.rmtree(args.output / "relay")
         signal.signal(signal.SIGTERM, previous)
 
     passed = (failure is None and cleaned is not None and cleaned["local_cleanup_passed"]
@@ -356,8 +387,8 @@ def main():
     result = {
         "source_revision": args.revision,
         "passed": passed,
-        "relay": "configured DEV relay",
-        "read_origin": "configured DEV R2 read origin",
+        "relay": "local relay" if args.reference_relay else "configured DEV relay",
+        "read_origin": "local relay" if args.reference_relay else "configured DEV R2 read origin",
         "direct_r2_read_verified": all(row["direct_r2_read_verified"] for row in journeys.values()),
         "journeys": journeys,
         "cleanup": cleaned,

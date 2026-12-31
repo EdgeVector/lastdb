@@ -27,9 +27,13 @@ static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
 static PART_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Removes an in-flight `.part.<id>` file if the upload fails or its connection is dropped.
-struct PartGuard(Option<PathBuf>);
+pub(crate) struct PartGuard(Option<PathBuf>);
 
 impl PartGuard {
+    pub(crate) fn new(part: PathBuf) -> Self {
+        Self(Some(part))
+    }
+
     fn disarm(&mut self) {
         self.0 = None;
     }
@@ -145,7 +149,7 @@ impl Store {
         let attempt = PART_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = self.staging_dir(database_id);
         let part = dir.join(format!("{token}.part.{attempt}"));
-        let mut guard = PartGuard(Some(part.clone()));
+        let mut guard = PartGuard::new(part.clone());
         let (count, digest) = receive(&part, &mut body, expected).await?;
         if count != expected {
             return Err(ApiError::invalid(error_fields::BYTES));
@@ -344,7 +348,8 @@ fn valid_token(token: &str) -> bool {
 
 /// Write `body` to `part`, stopping with an error once more than `limit` bytes
 /// arrive. Returns the byte count and the lowercase-hex SHA-256 of what passed.
-async fn receive<S>(part: &Path, body: &mut S, limit: u64) -> ApiResult<(u64, String)>
+/// Write a request body of at most `limit` bytes to `part`. Its length and SHA-256.
+pub(crate) async fn receive<S>(part: &Path, body: &mut S, limit: u64) -> ApiResult<(u64, String)>
 where
     S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 {

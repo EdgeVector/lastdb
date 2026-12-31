@@ -123,6 +123,18 @@ pub(crate) fn local_development_relay() -> bool {
             .is_some_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
 }
 
+/// The relay on this machine that `LASTDB_RELAY_URL` names. Direct Sync signs its requests to it
+/// and reads its objects from it.
+pub(crate) fn local_relay() -> Option<String> {
+    let url = explicit_relay_url()?.trim_end_matches('/').to_owned();
+    is_loopback_http_url(&url).then_some(url)
+}
+
+/// The local relay that counts this home as enrolled, with no cloud account.
+pub(crate) fn local_owner_relay() -> Option<String> {
+    local_development_relay().then(local_relay).flatten()
+}
+
 /// The relay this node syncs with, if any.
 ///
 /// `LASTDB_RELAY_URL` names a relay explicitly, for a reference relay or a

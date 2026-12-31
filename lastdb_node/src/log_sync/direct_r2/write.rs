@@ -357,17 +357,8 @@ impl DirectWriter {
 }
 
 fn endpoint(value: &str) -> Result<Url, String> {
-    let url = Url::parse(value).map_err(|_| "invalid direct R2 endpoint")?;
-    if url.scheme() != "https"
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("direct R2 write endpoints must be configured HTTPS origins".into());
-    }
-    Ok(url)
+    super::origin::endpoint(value)
+        .ok_or_else(|| "direct R2 write endpoints must be configured HTTPS origins".into())
 }
 
 fn checked_receipt(begin: &WriteBegin, receipt: WriteReceipt) -> Result<WriteReceipt, String> {

@@ -90,9 +90,6 @@ impl SyncMode {
                 Ok(open_caught_up(rt, home)?.map(|h| (h, SyncTask::Relay)))
             }
             Self::Direct => {
-                if relay_override() {
-                    return Err("direct R2 homes cannot use a relay override".into());
-                }
                 log_sync::direct_r2::auto::enable(home, None)?;
                 log_sync::direct_r2::auto::validate(home, None)?;
                 log_sync::direct_r2::read_origin()?;

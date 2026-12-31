@@ -1,4 +1,4 @@
-"""Isolated real nodes and transport evidence for the live DEV Direct Sync proof."""
+"""Isolated real nodes and transport evidence for the Direct Sync proof, live DEV or a local relay."""
 from __future__ import annotations
 
 import hashlib
@@ -106,10 +106,14 @@ class DirectHome:
         self.last_wake = 0.0
         self.out = out / name
         self.out.mkdir(mode=0o700, parents=True)
-        environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off",
-                       "LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin}
+        self.local = args.reference_relay is not None
+        environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off"}
+        # A local relay serves the reads too, and a node must ask for Direct Sync with it.
+        environment.update({"LASTDB_RELAY_URL": args.relay_url} if self.local
+                           else {"LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin})
         try:
             self.node = Node(Path(args.daemon), args.revision, self.out, environment=environment,
+                             arguments=("--sync-mode", "r2") if self.local else (),
                              version_marker=getattr(args, "version_marker", None))
         except BaseException:
             shutil.rmtree(self.out, ignore_errors=True)
@@ -150,6 +154,14 @@ class DirectHome:
         phrase_path.unlink()
 
     def enroll(self):
+        if self.local:
+            # The local relay has no accounts: this setting makes the node an owner on it.
+            self.node.environment["LASTDB_DEV_LOCAL_RELAY"] = "1"
+            if self.node.process is not None:
+                self.node.stop()
+                self.start()
+                self.wake(force=True)
+            return
         from shared_proof_relay import enroll_publisher
         reply = enroll_publisher(self, "dev", direct=True)
         require(isinstance(reply, dict) and reply.get("credentials_saved") is True,
@@ -202,6 +214,8 @@ class DirectHome:
         require(path.is_file(), f"{self.name}: Direct Sync was not enabled automatically")
         marker = json.loads(path.read_text())
         require(is_hex(marker), f"{self.name}: invalid Direct Sync marker")
+        if self.local:
+            return marker
         env = self.node.daemon_env()
         require(not any(name in env for name in (
             "LASTDB_RELAY_URL", "LASTDB_PROD_RELAY_URL", "LASTDB_DEV_LOCAL_RELAY")),
@@ -211,7 +225,8 @@ class DirectHome:
 
     def require_unenrolled(self):
         present = [name for name in CREDENTIALS if (self.node.home / name).exists()]
-        require(not present, f"{self.name}: home has cloud enrollment or registration files")
+        require(not present and "LASTDB_DEV_LOCAL_RELAY" not in self.node.environment,
+                f"{self.name}: home is enrolled")
 
     def journal(self, database, kind):
         home = self.node.home

@@ -106,9 +106,11 @@ pub fn enable(home: &Path, seed: Option<&[u8; 32]>) -> Result<bool, String> {
     Ok(true)
 }
 
-/// True while a Direct Sync home has no cloud credentials at all.
+/// True while a Direct Sync home has no cloud credentials at all. An owner on a local relay
+/// needs none.
 pub(crate) fn unenrolled(home: &Path) -> bool {
-    absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
+    crate::cloud::local_owner_relay().is_none()
+        && absent(&home.join(crate::cloud::CLOUD_CREDENTIALS_FILE))
 }
 
 /// Select the DEV environment of a signed DEV-only build for a marked home.

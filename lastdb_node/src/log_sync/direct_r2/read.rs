@@ -33,22 +33,14 @@ pub struct DirectRead {
 }
 
 impl DirectRead {
-    /// Create a reader for one dedicated HTTPS origin. No redirects, query or path prefix.
+    /// Create a reader for one dedicated HTTPS origin, or for the relay of this machine. No redirects, query or path prefix.
     ///
     /// # Errors
     /// Refuses an unsafe origin or a client setup failure.
     pub fn new(configured: &str) -> Result<Self, String> {
-        let origin = Url::parse(configured).map_err(|_| "invalid direct R2 read origin")?;
-        if origin.scheme() != "https"
-            || origin.host().is_none()
-            || !origin.username().is_empty()
-            || origin.password().is_some()
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-            || origin.path() != "/"
-        {
-            return Err("direct R2 reads require a dedicated HTTPS origin".into());
-        }
+        let origin = super::origin::endpoint(configured)
+            .filter(|origin| origin.path() == "/")
+            .ok_or("direct R2 reads require a dedicated HTTPS origin")?;
         // trace-egress: public — only an opaque object path; no account token or node key.
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
