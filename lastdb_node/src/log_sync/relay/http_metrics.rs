@@ -1,4 +1,4 @@
-//! Optional runner-local accounting for signed relay attempts and successful direct lookups.
+//! Optional runner-local accounting for signed relay attempts.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -36,25 +36,6 @@ pub(super) fn record_attempt(
             "status": status,
             "request_body_bytes": request_body_bytes,
             "response_body_bytes": response_body_bytes,
-        })
-    });
-}
-
-/// Keep provider reads separate from signed relay traffic. Never record URLs or database IDs.
-pub(super) fn record_discovery(response_body_bytes: usize, advanced: bool, snapshot: bool) {
-    static STATE: OnceLock<Mutex<WriterState>> = OnceLock::new();
-    record(&STATE, "r2", || {
-        serde_json::json!({
-            "version": 1,
-            "run_id": std::env::var("GITHUB_RUN_ID").ok(),
-            "method": "GET",
-            "route": "r2/discovery",
-            "attempt": 1,
-            "status": 200,
-            "request_body_bytes": 0,
-            "response_body_bytes": response_body_bytes,
-            "advanced": advanced,
-            "snapshot": snapshot,
         })
     });
 }
