@@ -13,8 +13,9 @@ proof runs in minutes:
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
    from the next period the member holds `read` and its write is refused.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
-   member leaves the grants within one period, and a record written after its
-   grant end does not reach it.
+   member leaves the grants within one period. The next snapshot moves the
+   database to a new place that the relay does not name to the member, so a
+   record written after it does not reach the member.
 
 A failure prints each node's sync status and log warnings.
 """
@@ -24,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from member_node import Member, converge, dump
+from member_node import Member, converge, dump, uploaded
 from personal_proof_cleanup import cleanup_owned
 from personal_proof_nodes import Relay, wait
 from record_runs import require
@@ -113,11 +114,17 @@ def prove(pub, member, period_ms):
     require(end <= now_ms() + period_ms, f"access after removal ends past one period: {removed!r}")
     wait("the member to leave the grants", lambda: member_grant(pub, member.key) is None,
          seconds=period_s + MARGIN_S)
+    before = pub.place(pub.db)
+    pub.node.call("/api/v2/backup/snapshot", {"database": pub.db})
+    wait("the snapshot in a new place", lambda: pub.place(pub.db) not in (None, before))
     pub.put("after-removal", "removed")
-    time.sleep(MARGIN_S)
-    require(member.row("after-removal") is None, "a record written after the grant end reached the member")
+    wait("the relay to hold the record", lambda: uploaded(pub.node, pub.db))
+    for _ in range(MARGIN_S):
+        member.wake()
+        time.sleep(1)
+    require(member.row("after-removal") is None, "a record written after the move reached the removed member")
     OUTCOMES["removed_end_ms"] = end
-    print("4. after remove_member the member left the grants within one period and stopped receiving",
+    print("4. after remove_member the member left the grants within one period; after the next snapshot it receives nothing",
           flush=True)
 
 

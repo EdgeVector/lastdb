@@ -81,6 +81,11 @@ class Member(Device):
         self.db = owner.db
         self.act(action="accept", link=owner.act(action="share_link", database=owner.db)["link"])
 
+    def place(self, database):
+        """The secret prefix the files of a shared database go to now. Each snapshot starts a new one."""
+        path = self.node.home / "direct-r2" / database / "progress.json"
+        return json.loads(path.read_text()).get("prefix") if path.is_file() else None
+
     def row(self, key):
         status, reply = self.post("/app/read", {"reads": [v1.point(SCHEMA, {"hash": key}, database=self.db)]})
         if status != 200:
