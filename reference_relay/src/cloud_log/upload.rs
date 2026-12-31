@@ -136,19 +136,24 @@ async fn admit(state: &AppState, caller: &Caller, request: &WriteBegin) -> ApiRe
                 ..
             }
     );
-    let operation = if member_may {
-        Operation::Propose
-    } else {
-        Operation::BlobPut
+    let asked = |operation| {
+        access(
+            state,
+            &caller.database_id,
+            &caller.signer,
+            &request.owner_locator,
+            operation,
+        )
     };
-    let access = access(
-        state,
-        &caller.database_id,
-        &caller.signer,
-        &request.owner_locator,
-        operation,
-    )
-    .await?;
+    let access = if member_may {
+        // A member either proposes or writes, and each grant gives only its own.
+        match asked(Operation::Propose).await {
+            Ok(access) => access,
+            Err(_) => asked(Operation::WriteDirect).await?,
+        }
+    } else {
+        asked(Operation::BlobPut).await?
+    };
     if !access.is_owner && !member_may {
         return Err(super::denied());
     }
