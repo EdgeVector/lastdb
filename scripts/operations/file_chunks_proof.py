@@ -323,6 +323,9 @@ def main() -> int:
         devices.append(b)
         for device in devices:
             device.node.environment.pop("LASTDB_FILE_CHUNKS", None)
+            # glibc keeps freed buffers of up to 32 MiB for reuse, and the ceiling is for what the
+            # node holds: each larger buffer goes back to the system when the node frees it.
+            device.node.environment["MALLOC_MMAP_THRESHOLD_"] = str(MEBI)
         summary = run_with_memory(args, root, relay, a, b)
         for name in ("peak_memory_a", "peak_memory_b"):
             require(
