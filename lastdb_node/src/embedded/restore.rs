@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 use super::Node;
+use crate::log_sync::direct_r2::{all_published, auto};
 
 /// Restore every database the phrase's owner published into a fresh `destination`, the way
 /// `lastdb cloud restore --recovery-phrase-stdin --into <home>` does. `database_ids` are the
@@ -165,7 +166,8 @@ impl Node {
     }
 
     /// True when an open database still has spool entries the relay has not
-    /// acked. A phone can keep an invitation pending until publication.
+    /// acked, or when the first snapshot of an enrolled home's own database is not up yet. A phone
+    /// can keep an invitation pending until publication.
     ///
     /// # Errors
     ///
@@ -178,7 +180,9 @@ impl Node {
                     return Ok(true);
                 }
             }
-            Ok(false)
+            // Writes count as sent only once the first snapshot, which may hold them, is up.
+            let sends = crate::cloud::sync_enabled(&host.home) && !auto::unenrolled(&host.home);
+            Ok(sends && !all_published(host))
         })
     }
 }
