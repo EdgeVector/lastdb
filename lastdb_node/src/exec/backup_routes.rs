@@ -48,12 +48,12 @@ pub(super) fn snapshot_status(
 
 /// `POST /api/v2/backup/snapshot`.
 pub(super) fn snapshot_request(
-    body: BackupSnapshotRequest,
+    body: &BackupSnapshotRequest,
     ctx: &AccessContext,
     host: &Host,
 ) -> Result<BackupSnapshotPostReply, Error> {
     require_owner(ctx, "backup snapshot is owner-only")?;
-    Ok(backup_snapshot_post(&body, host)?)
+    Ok(backup_snapshot_post(body, host)?)
 }
 
 fn backup_snapshot_post(

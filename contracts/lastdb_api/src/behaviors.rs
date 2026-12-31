@@ -17,8 +17,8 @@
 //!   `scripts/ci/check_contracts.py` refuses a removal without it.
 //! - Every entry has exactly one case of the same id in the conformance script, and
 //!   the script fails on an entry without a case and on a case without an entry.
-//!   The `shared-` entries need several nodes and a relay: their case is the shared
-//!   database proof of this repository, which the same script runs.
+//!   The `shared-` entries need several nodes and a relay: their cases are in
+//!   `scripts/operations/app_contract_shared.py`, which the same script runs.
 //! - When an app breaks on a build that passed conformance, add the missing entry and
 //!   its case here. Do not add the app to LastDB CI.
 //!

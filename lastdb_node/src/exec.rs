@@ -225,7 +225,7 @@ pub(in crate::exec) async fn node_route(
     }
     if matched.is::<BackupSnapshotRequestRoute>() {
         return call!(BackupSnapshotRequestRoute, json, req, |request| {
-            backup_routes::snapshot_request(request, ctx, host)
+            backup_routes::snapshot_request(&request, ctx, host)
         });
     }
     if matched.is::<SystemPrepareStopRoute>() {

@@ -82,12 +82,10 @@ pub(crate) struct Entry {
 
 pub(crate) enum OwnedError {
     DirectR2,
-    /// Classic relay share link refused on a direct-R2 home.
-    ClassicShareOnDirectR2,
+    /// The share link does not say where the owner's files are.
+    LinkWithoutLocator,
     InvalidName,
     SelectorInUse,
-    /// This home holds the database from the relay log, and the link names Direct Sync files.
-    HeldFromRelay,
     AlreadyRegistered,
     Unavailable,
 }
@@ -101,7 +99,7 @@ impl OwnedError {
                 ErrorCode::PermissionDenied,
                 "direct R2 does not accept received share databases",
             ),
-            Self::ClassicShareOnDirectR2 => fixed(
+            Self::LinkWithoutLocator => fixed(
                 ErrorCode::PermissionDenied,
                 "direct R2 homes accept only share links that carry an owner locator",
             ),
@@ -109,12 +107,6 @@ impl OwnedError {
             Self::SelectorInUse => fixed(
                 ErrorCode::InvalidRequest,
                 "database selector already in use",
-            ),
-            Self::HeldFromRelay => fixed(
-                ErrorCode::InvalidRequest,
-                "this home holds an earlier copy of the database that cannot change to Direct \
-                 Sync. The copy and its unsent writes stay as they are. To join, open the link \
-                 in a new LastDB home and ask the owner for a grant to its key",
             ),
             Self::AlreadyRegistered => {
                 fixed(ErrorCode::Conflict, "database name is already registered")

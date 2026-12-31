@@ -1,10 +1,10 @@
 //! What this node knows about its newest snapshot, for `lastdb status`.
 //!
-//! `snapshot-known.json` is written beside `snapshot-last.json` when this device publishes a
-//! snapshot, and when a restore installs one. The daemon reads the personal database's at boot,
-//! so the status names the snapshot without a call to the relay. It is not part of the store,
-//! and its relay and sequence also protect catch-up from installing an older snapshot. A shared
-//! database keeps its own in its folder; the node's status names only the personal database's.
+//! `snapshot-known.json` is written when this device publishes a snapshot, and when a restore
+//! installs one. The daemon reads the personal database's at boot, so the status names the
+//! snapshot without a call to the relay. It is not part of the store, and its relay and sequence
+//! also protect catch-up from installing an older snapshot. A shared database keeps its own in
+//! its folder; the node's status names only the personal database's.
 //!
 //! A refused snapshot is remembered here too, in memory only, by home and database: after a
 //! relay refuses a file for its size, no new attempt starts for [`RETRY`] unless a person asks
