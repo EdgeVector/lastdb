@@ -13,6 +13,7 @@ from nightly_package import MAX_FILE, open_executable_pair
 from nightly_plan import MetadataError, REPOSITORY
 from node_list_rules import (HEX40, HEX64, ListError, check_entry, fmt, is_int, now_utc,
                              parse_time)
+from stable_plan import TARGET
 from stable_qualification import completed_qualification
 
 REPOS = {"nightly": "EdgeVector/lastdb", "stable": "EdgeVector/homebrew-lastdb"}
@@ -127,7 +128,7 @@ def _verify_archive_binaries(archive_path: Path, expected_binaries: dict[str, di
         raise ListError(str(error)) from error
 
 
-def _verify_release_provenance(channel: str, tag: str, release: dict, manifest: dict, archive_sha: str) -> None:
+def _verify_release_provenance(channel: str, tag: str, release: dict, manifest: dict, manifests: dict) -> None:
     source_oid = manifest["source_git_oid"]
     version = manifest["version"]
     body = release.get("body") or ""
@@ -135,9 +136,14 @@ def _verify_release_provenance(channel: str, tag: str, release: dict, manifest: 
         marker = f"<!-- lastdb-stable:v1 source={source_oid} version={version} -->"
         if tag != f"v{version}" or marker not in body:
             raise ListError(f"Stable release {tag} lacks its immutable publisher marker")
+        # The tap qualifies the one archive its formula installs, for the whole release. Every other
+        # target of the release is bound to the same source and version by its own attested manifest.
+        formula = manifests.get(TARGET)
+        if formula is None or formula.get("version") != version:
+            raise ListError(f"Stable release {tag} lacks the {TARGET} archive of its formula")
         try:
             qualified = completed_qualification(
-                {"tag": tag, "version": version, "source": source_oid}, archive_sha, release)
+                {"tag": tag, "version": version, "source": source_oid}, formula["artifact"]["sha256"], release)
         except (ValueError, MetadataError) as error:
             raise ListError(f"Stable release {tag} failed Tap qualification verification: {error}") from error
         if not qualified:
@@ -252,7 +258,7 @@ def build_entry(channel, repo, release, target, manifests):
             raise ListError("The downloaded archive differs from its manifest SHA-256 or size")
         _verify_archive_binaries(archive_path, binaries)
         _verify_attestation(archive_path, channel, source_oid)
-    _verify_release_provenance(channel, tag, release, manifest, archive_sha)
+    _verify_release_provenance(channel, tag, release, manifest, manifests)
     entry = {
         "version": manifest["version"],
         "source_git_oid": source_oid,
