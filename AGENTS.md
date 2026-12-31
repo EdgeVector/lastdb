@@ -59,16 +59,10 @@ when every proof in scope passed, and when the change touches no file of the pro
 The files in scope are one list, in job `scope` of the workflow. Rewrite or delete a
 proof there together with the protocol it proves.
 
-The cloud matches the local store. For a personal database the relay
+The cloud matches the local store. For a personal database the cloud
 holds the newest snapshot, the entries after its positions, and the files they name.
-After each snapshot the node asks the relay to drop what it covers (`log/trim`) and then
-sweeps every stored file that nothing names (`blob/list`, `blob/drop`; `lastdb cloud
-sweep` asks for a sweep now). While a new snapshot uploads, the relay holds the old and
-the new one, and at no other time. The proof (`scripts/operations/personal_proof_sweep.py`,
-step 23 of `personal_database_proof.py`, reference relay and DEV relay) fails when the
-relay holds a file that the newest snapshot and the entries after it do not name, and when
-the cloud is above the local store plus the stated allowance. Keep that invariant: a
-change that stores a file on the relay names it in an entry or in a snapshot manifest.
+LastDB Cloud, not the node, removes what a confirmed snapshot covers. A change that stores a
+file in the cloud names it in an entry or in a snapshot, or nothing can tell that it is in use.
 
 ## Code size limits (CI fails a PR that breaks them)
 
@@ -134,11 +128,9 @@ and compare the record and file position. This leaves the multi-device
 milestone separate and changes no installed service.
 
 A running DEV feature exists in addition to the one-shot command.
-Every build holds Direct Sync and selects it on a fresh DEV home
-(no `--sync-mode r2` opt-in). An enrolled classic-relay home moves to Direct
-Sync by itself when its environment has a read origin: each node publishes a
-fresh snapshot of its local databases and keeps the relay copy unchanged
-(owner decision, 2026-12-27). `--sync-mode r2` resumes a marked home. Use normal DEV enrollment, signed v5 creation and
+Direct Sync is the only sync of every build and every environment, the relay of
+`lastdb dev` included (owner decision, 2026-12-31). A home that already holds data
+publishes it as the first snapshot when it enrolls. Use normal DEV enrollment, signed v5 creation and
 per-object admission. Only the service publishes the discovery files.
 Clients publish signed, encrypted facts and verify them on read. Release
 builds hold Direct Sync so that one release can use either cloud storage
@@ -317,7 +309,7 @@ filter), `scripts/operations/app_contract_conformance.py` and
 `scripts/operations/app_contract_cases.py`. It runs every behavior on one real
 node with a sample app that those scripts define, after a start, a clean
 restart and a crash. The `shared-` behaviors need several nodes and a relay.
-Their case is `scripts/operations/shared_database_proof.py`, which the same
+Their case is `scripts/operations/app_contract_shared.py`, which the same
 script runs on a `reference_relay` built in the job. The nightly release and
 the stable smoke test run the one-node behaviors on the packaged bundle (a
 bundle has no relay). The upgrade proof runs them on the build that refuses

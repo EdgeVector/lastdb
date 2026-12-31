@@ -20,12 +20,6 @@ test = false
 name = "reference_relay"
 path = "src/main.rs"
 
-[[bin]]
-bench = false
-test = false
-name = "entry_audit"
-path = "src/bin/entry_audit/main.rs"
-
 # Local-only ceiling: `reference_relay` is strictly a single-process,
 # local-filesystem harness for `lastdb dev` and isolated CI proofs. Never add
 # multi-tenant auth, billing/eligibility, durable cloud object-store backends

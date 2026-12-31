@@ -66,7 +66,6 @@ DIRS = (
     "lastdb_node/src",
     "lastdb_ffi/src",
     "reference_relay/src",
-    "relay_probe/src",
     "lastdb_app_client/src",
     "lastdb_app_client/examples",
     "app_identity_crypto/src",
@@ -112,14 +111,6 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
     (
         "reference_relay/src/blob_store.rs",
         "on-disk blob metadata JSON, not relay_protocol request bodies",
-    ),
-    (
-        "reference_relay/src/bin/entry_audit",
-        "offline disk audit report JSON for operators, not live wire DTOs",
-    ),
-    (
-        "relay_probe/src",
-        "CI probe report JSON and append_values quarantine for malformed entries",
     ),
     (
         "app_identity_crypto/src/lib.rs",

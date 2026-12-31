@@ -91,7 +91,7 @@ def relay_environment(url):
     """The settings that make a node an owner on a local relay, with no cloud account. Files travel by
     reference, as on LastDB Cloud: a restored home fetches a file when it is read."""
     return {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off", "LASTDB_RELAY_URL": url,
-            "LASTDB_DEV_LOCAL_RELAY": "1", "LASTDB_NAMED_FILES_LOCAL": "1"}
+            "LASTDB_DEV_LOCAL_RELAY": "1"}
 
 
 class Device:

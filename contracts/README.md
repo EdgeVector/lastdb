@@ -158,7 +158,7 @@ registry app.
   PR and main push, and the packaged bundle in the nightly release and the stable smoke test.
   A behavior without a case fails the check, and so does a case without a behavior. The
   `shared-` behaviors need several nodes and a relay: their case is
-  `scripts/operations/shared_database_proof.py`, run by the same script in the `app_contract`
+  `scripts/operations/app_contract_shared.py`, run by the same script in the `app_contract`
   job on a `reference_relay` built there. A packaged bundle has no relay, so the release runs
   prove the one-node behaviors only.
 - **Escapes:** when an app breaks on a build that passed the check, add the missing behavior

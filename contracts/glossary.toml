@@ -23,7 +23,6 @@ paths = [
   "contracts/lastdb_api/src/owner_status.rs",
   "lastdb_node/src/log_sync/",
   "reference_relay/",
-  "relay_probe/",
   "scripts/operations/personal_proof*.py",
   "scripts/operations/member_node.py",
   "scripts/operations/pause_resume*.py",
