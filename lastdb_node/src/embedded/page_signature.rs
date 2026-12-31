@@ -2,7 +2,7 @@
 //! neither call signs bytes the node itself would read as its own protocol.
 
 use app_identity_crypto::hex_lower;
-use relay_protocol::{LogStreamsRequest, Route, REQUEST_LABEL};
+use relay_protocol::{NamedMemberRequest, Route, REQUEST_LABEL};
 use sha2::{Digest, Sha256};
 
 use super::Node;
@@ -10,10 +10,12 @@ use super::Node;
 const MAX_PUBLICATION_BYTES: usize = 8000;
 const PUBLICATION_SUFFIX: &str = "-publish-v1";
 
-/// A signed `log.streams` request about this node's own stream of one database. A service
-/// sends it to the relay to learn whether the signer is a member.
+/// A signed `database.named` request about one database. A service sends it to the relay to
+/// learn whether the signer is a member.
 pub struct RelayQuestion {
     pub signer: String,
+    /// The relay path that the signature covers.
+    pub path: &'static str,
     /// The exact request body the signature covers.
     pub body: String,
     pub signature: String,
@@ -44,13 +46,13 @@ impl Node {
         self.with_host(|host| Ok(hex_lower(&host.keypair.sign(statement).to_bytes())))
     }
 
-    /// Sign one `log.streams` question for this node's relay. The route and the signer are
-    /// fixed here, so the signature reads nothing but the heads of this node's own streams.
+    /// Sign one `database.named` question for this node's relay. The route and the signer are
+    /// fixed here, so the answer says only whether this node is a named member.
     ///
     /// # Errors
     ///
     /// The database or nonce is not 64 hex characters, the node has no relay, or it is closed.
-    pub fn sign_stream_question(
+    pub fn sign_member_question(
         &self,
         database: &str,
         nonce: &str,
@@ -64,14 +66,14 @@ impl Node {
             .and_then(relay_protocol::request_host)
             .ok_or("this node has no relay")?;
         let signer = self.node_key()?;
-        let body = serde_json::to_string(&LogStreamsRequest {
+        let body = serde_json::to_string(&NamedMemberRequest {
             database_id: database.to_owned(),
-            signer: Some(signer.clone()),
         })
         .map_err(|error| error.to_string())?;
+        let path = Route::DatabaseNamed.path();
         let message = relay_protocol::signed_message(
             &host,
-            Route::LogStreams.path(),
+            path,
             &signer,
             database,
             &hex_lower(&Sha256::digest(body.as_bytes())),
@@ -83,6 +85,7 @@ impl Node {
             self.with_host(|host| Ok(hex_lower(&host.keypair.sign(&signed).to_bytes())))?;
         Ok(RelayQuestion {
             signer,
+            path,
             body,
             signature,
         })

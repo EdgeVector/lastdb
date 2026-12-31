@@ -14,19 +14,19 @@ impl Node {
             .map_err(FfiError::node)
     }
 
-    /// Sign one question to the relay about this node's own stream of `database`.
+    /// Sign one question to the relay: is this node a named member of `database`?
     ///
     /// # Errors
     ///
     /// The database or nonce is invalid, the node has no relay, or it is closed.
-    pub fn sign_stream_question(
+    pub fn sign_member_question(
         &self,
         database: &str,
         nonce: &str,
         issued_at_secs: u64,
     ) -> Result<lastdb_node::embedded::RelayQuestion, FfiError> {
         self.inner
-            .sign_stream_question(database, nonce, issued_at_secs)
+            .sign_member_question(database, nonce, issued_at_secs)
             .map_err(FfiError::node)
     }
 }

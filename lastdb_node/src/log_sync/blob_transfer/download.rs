@@ -6,7 +6,7 @@ use os_compat::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use relay_protocol::{BlobGet, BlobGetRequest};
+use relay_protocol::{AttachmentGet, BlobGetRequest};
 use relay_transfer::{Blob, DownloadAttempt, DownloadFailed};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
@@ -174,7 +174,7 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        let meta = match self.call_tracked::<BlobGet>(&request).await {
+        let meta = match self.call_tracked::<AttachmentGet>(&request).await {
             Ok((meta, _)) => meta,
             Err(e)
                 if e.refusal(404)
@@ -217,7 +217,7 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        match self.call_tracked::<BlobGet>(&request).await {
+        match self.call_tracked::<AttachmentGet>(&request).await {
             Ok((answer, _)) if answer.blob_id == blob_id && answer.bytes == bytes => Ok(true),
             Ok(_) => Err("attachment lookup disagrees with signed reference".into()),
             Err(err)
@@ -266,7 +266,7 @@ impl RelayClient {
             database_id: database_id.to_owned(),
             blob_id: blob_id.to_owned(),
         };
-        let meta = self.call::<BlobGet>(&request).await?;
+        let meta = self.call::<AttachmentGet>(&request).await?;
         url_guard::validate_presigned_url(&self.base, &meta.url)?;
         let headers = url_guard::presigned_headers(&meta.headers, false)?;
         if meta.blob_id != blob_id || meta.bytes != expect_size {

@@ -92,7 +92,7 @@ One relay serves personal, organization and shared databases.
 Keep the signed grants and proposal rules. On the configured hosted DEV
 endpoint, upload database snapshots and each stream's cloud logs to R2
 through the same signed upload and confirmation process. Attachments stay
-on the file route. `attachment/*` is the later name of those routes; until the hosted relay serves them, the node keeps signing `blob/*`. A new DEV database needs no private-only mode,
+on the file route. The node signs `attachment/*`; `blob/*` is the earlier name of those routes, kept for earlier nodes. Enrollment has the service store or confirm the signed creation with `cloud-log/create`, never `log/append`. A new DEV database needs no private-only mode,
 storage key or per-owner enrollment. Preserve previously bound storage and
 never silently convert a marked home.
 

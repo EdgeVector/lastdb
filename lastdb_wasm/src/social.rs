@@ -29,7 +29,7 @@ pub(crate) fn run(node: &Node, op: &str, req: &Request) -> Answer {
         "sign_bytes" => req
             .hex("message")
             .and_then(|statement| value(node.sign_publication(&statement))),
-        "live_ask" => stream_question(node, req),
+        "live_ask" => member_question(node, req),
         _ => return None,
     })
 }
@@ -80,17 +80,18 @@ fn put_with_voucher(node: &Node, req: &Request) -> Result<Value, String> {
 
 /// One signed question about one database, for a live room to put to the relay: is this key
 /// a member?
-fn stream_question(node: &Node, req: &Request) -> Result<Value, String> {
+fn member_question(node: &Node, req: &Request) -> Result<Value, String> {
     let (database, nonce) = (req.text("database")?, req.text("nonce")?);
     let issued_at = req.number("issued_at")?;
     let asked = node
-        .sign_stream_question(&database, &nonce, issued_at)
+        .sign_member_question(&database, &nonce, issued_at)
         .map_err(failed)?;
     Ok(json!({
         "signer": asked.signer,
         "database": database,
         "issued_at": issued_at,
         "nonce": nonce,
+        "path": asked.path,
         "body": asked.body,
         "signature": asked.signature,
     }))

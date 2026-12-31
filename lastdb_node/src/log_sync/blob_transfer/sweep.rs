@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use relay_protocol::{
-    BlobDrop, BlobDropRequest, BlobList, BlobListAnswer, BlobListRequest, BlobListed, ErrorCode,
+    AttachmentDrop, AttachmentList, BlobDropRequest, BlobListAnswer, BlobListRequest, BlobListed,
+    ErrorCode,
 };
 
 use crate::log_sync::relay::{CallError, RelayClient};
@@ -60,7 +61,10 @@ impl RelayClient {
     }
 
     async fn inventory(&self, database_id: &str, verify: bool) -> Result<FileInventory, String> {
-        use relay_protocol::snapshot_files::{Request, SnapshotFiles};
+        use relay_protocol::{
+            snapshot_files::{Request, SnapshotFiles},
+            Route,
+        };
         let mut found = FileInventory::default();
         let mut count = 0usize;
         let mut after: Option<String> = None;
@@ -71,15 +75,16 @@ impl RelayClient {
             };
             let mut missing = BTreeMap::new();
             let BlobListAnswer { blobs: page, next } = if verify {
-                let checked = self
-                    .call::<SnapshotFiles>(&Request {
-                        verify_files: request,
-                    })
+                let ask = Request {
+                    verify_files: request,
+                };
+                let (checked, _) = self
+                    .call_at::<SnapshotFiles>(&ask, Route::AttachmentList.path(), None)
                     .await?;
                 missing = checked.missing;
                 checked.page
             } else {
-                self.call::<BlobList>(&request).await?
+                self.call::<AttachmentList>(&request).await?
             };
             validate_blob_page(&page, after.as_deref())?;
             count = count.saturating_add(page.len());
@@ -137,7 +142,7 @@ impl RelayClient {
             heads: heads.to_vec(),
             blob_id: blob_id.to_vec(),
         };
-        match self.call_tracked::<BlobDrop>(&request).await {
+        match self.call_tracked::<AttachmentDrop>(&request).await {
             Ok(pair) => Ok(Some(pair)),
             Err(error) if heads_moved(&error) => Ok(None),
             Err(error) => Err(error.message),
