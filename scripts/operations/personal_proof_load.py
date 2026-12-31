@@ -1,4 +1,4 @@
-"""Kill -9 under write load, the last step of part `merge` of the personal database proof."""
+"""Kill -9 under write load, in part `load` of the personal database proof."""
 import random
 import threading
 import time

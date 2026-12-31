@@ -179,9 +179,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   personal_nodes:
-    # One proof in two parts, so that each job ends in under ten minutes (`--part` of
+    # One proof in three parts, so that each job ends in under ten minutes (`--part` of
     # personal_database_proof.py). merge: writes, the order of edits, alternates and files, offline
-    # edits, kill -9 under write load and a restore. keys: alternate keys K0 to K6. `complete` needs both.
+    # edits. load: kill -9 under write load and a restore. keys: alternate keys K0 to K6. `complete`
+    # needs all of them.
     name: personal database on real nodes (reference_relay, ${{ matrix.part }})
     needs: scope
     if: ${{ needs.scope.outputs.run == 'true' }}
@@ -190,7 +191,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [merge, keys]
+        part: [merge, load, keys]
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -241,7 +242,7 @@ jobs:
           {
             echo "## Personal database on real nodes, part $MATRIX_PART"
             echo "Source: $GITHUB_SHA"
-            echo "Every device syncs through Direct Sync on a local relay. Part merge: device A writes single and batched records in two schemas, other homes start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive, the relay holds no key, value or schema name, kill -9 under write load loses and repeats nothing, and a restored home equals the others key by key. Part keys: alternate keys change on several devices, and homes restored during and after a fill hold them."
+            echo "Every device syncs through Direct Sync on a local relay. Part merge: device A writes single and batched records in two schemas, other homes start from the recovery phrase alone, the later edit wins whichever device syncs first, a deleted record stays deleted, alternate keys and files arrive, the relay holds no key, value or schema name. Part load: kill -9 under write load loses and repeats nothing, and a restored home equals the others key by key. Part keys: alternate keys change on several devices, and homes restored during and after a fill hold them."
             if [[ -f "${RUNNER_TEMP}/personal-nodes/nodes/summary.json" ]]; then
               echo '```json'
               cat "${RUNNER_TEMP}/personal-nodes/nodes/summary.json"

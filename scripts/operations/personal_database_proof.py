@@ -22,6 +22,8 @@ Part `merge`:
 8. A record and its file written on several devices at once (`personal_proof_merge.py`). The newest
    text wins, and the file is the one of the newest write that set a file or deleted the record, on
    every device and whichever device syncs first.
+
+Part `load`, on homes of its own that start with step 1:
 9. Kill -9 under write load: no acknowledged write is lost, none is repeated, and B equals A.
 10. A home restored after the kills equals A key by key.
 
@@ -49,11 +51,11 @@ from personal_proof_steps import (  # noqa: E402
 
 
 # One CI job each, under ten minutes.
-PARTS = ("merge", "keys")
+PARTS = ("merge", "load", "keys")
 
 
-def prove_merge_part(relay, a, b, c, d, e, args):
-    """Part `merge`: steps 1 to 10 on the same devices."""
+def prove_merge_part(relay, a, b, c, d, args):
+    """Part `merge`: steps 1 to 8 on the same devices."""
     report, state = {}, {}
     phrase = a.init()
     a.start()
@@ -84,15 +86,24 @@ def prove_merge_part(relay, a, b, c, d, e, args):
     report["alternates_and_files"] = alternates_and_files(relay, a, b, c, d, phrase, args.output)
     restart_a(relay, a, b, c, state)
     report["merge"] = prove_merge(relay, a, b, c, args.output)
-    # Only A and B are needed from here on.
-    c.stop()
-    d.stop()
+    return report
+
+
+def prove_load_part(a, b, c, args):
+    """Part `load`: steps 9 and 10. B follows A through the kills, and C is restored after them."""
+    report, state = {}, {}
+    phrase = a.init()
+    a.start()
+    single_and_batched_writes(a, state)
+    report["restore_b"] = b.restore(phrase)
+    b.start()
+    wait("B to hold every record", lambda: b.snapshot() == state)
     report["kill"] = kill_under_load(a, b, args.kills)
 
     # 10. A restore after the kills.
-    report["restore_e"] = e.restore(phrase)
-    e.start()
-    wait("the last restored home to equal A", lambda: converged((e,), state) and e.records(EPSILON) == a.records(EPSILON))
+    report["restore_c"] = c.restore(phrase)
+    c.start()
+    wait("the last restored home to equal A", lambda: converged((c,), state) and c.records(EPSILON) == a.records(EPSILON))
     print(f"10. a home restored after the kills equals A: {report['kill']['records']} records of the load and "
           f"{len(state)} of the other schemas, key by key", flush=True)
     return report
@@ -120,9 +131,14 @@ def main():
     failure = None
     try:
         relay.start()
-        names = "abcde" if args.part == "merge" else "abcd"
+        names = "abc" if args.part == "load" else "abcd"
         devices.extend(Device(f"device-{name}", args, args.output, relay) for name in names)
-        report = (prove_merge_part(relay, *devices, args) if args.part == "merge" else prove_keys(relay, *devices))
+        if args.part == "keys":
+            report = prove_keys(relay, *devices)
+        elif args.part == "load":
+            report = prove_load_part(*devices, args)
+        else:
+            report = prove_merge_part(relay, *devices, args)
         (args.output / "summary.json").write_text(json.dumps(report, indent=2))
     except Exception as error:  # noqa: BLE001 the failure is printed with its evidence, then raised
         failure = error
