@@ -7,7 +7,8 @@ extension LastDB {
     /// Send what this device wrote and read what others wrote, in every database.
     ///
     /// Being offline does not throw. Each database reports its own outcome, how much is still
-    /// unsent, and whether the time ran out before the work did.
+    /// unsent, and whether the time ran out before the work did. A database that is not in the
+    /// report does not sync. Without a cloud connection, `sync` throws.
     public func sync(budget: Duration = .seconds(5)) throws -> SyncReport {
         try node.sync(budgetMs: budget.wholeMilliseconds)
     }

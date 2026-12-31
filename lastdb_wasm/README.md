@@ -23,7 +23,8 @@ Nothing syncs until the page asks.
 
 - `{"op": "sync", "budget_ms": 5000}` answers `{"databases": [{"id", "outcome", "reason",
   "unsent", "more"}], "next_in_ms"}`. `outcome` is `ok`, `offline`, `no_access`,
-  `payment_required`, `link_outdated` or `failed`. Offline is an outcome, not an error.
+  `payment_required`, `link_outdated` or `failed`. Offline is an outcome, not an error. A node
+  with no cloud connection answers with an error. A database that is not in the list does not sync.
   `budget_ms` is 5000 when it is left out.
 - `{"op": "changes", "database", "after"}` answers `{"id", "head", "through", "gap", "changes"}`:
   the records that changed. Save `id` and `through`. Read everything again when `gap` is true or
