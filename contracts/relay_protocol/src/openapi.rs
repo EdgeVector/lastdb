@@ -22,6 +22,7 @@ pub(crate) struct Shared {
     blob_get: (crate::BlobGetRequest, crate::BlobGetAnswer),
     blob_list: (crate::BlobListRequest, crate::BlobListAnswer),
     blob_drop: (crate::BlobDropRequest, crate::BlobDropAnswer),
+    database_named: (crate::NamedMemberRequest, crate::NamedMemberAnswer),
     database_reset: (crate::DatabaseResetRequest, crate::DatabaseResetAnswer),
     log_changed: (crate::LogChangedRequest, crate::LogChangedAnswer),
     error: ErrorAnswer,

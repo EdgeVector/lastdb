@@ -209,7 +209,9 @@ pub fn verify_request_with_file(
     now_secs: u64,
     file_name: Option<&str>,
 ) -> Result<VerifiedCaller, Refusal> {
-    if file_name.is_some_and(|name| path != crate::Route::BlobPut.path() || !is_hex64(name)) {
+    let named_put =
+        path == crate::Route::BlobPut.path() || path == crate::Route::AttachmentPut.path();
+    if file_name.is_some_and(|name| !named_put || !is_hex64(name)) {
         return Err(Refusal::invalid(error_fields::FILE_NAME));
     }
     let served = PROTOCOL;
