@@ -98,24 +98,16 @@ impl Gap {
             .map(|_| ())
     }
 
-    /// A trim can commit before its covering snapshot appears in discovery.
-    /// If the direct view cannot bridge the gap, consult the relay once and
-    /// repeat all verification against that single authoritative listing.
+    /// A trim can commit before its covering snapshot appears in the listing.
+    /// Listing is grant-admitted signed `log/streams` (no classic discovery opt-in).
     pub(in crate::log_sync::personal) async fn lookup(
         &self,
         stream: &SnapshotStream<'_>,
         client: &RelayClient,
     ) -> Result<(Vec<StreamHead>, VerifiedSnapshot), String> {
         let streams = client.all_streams(stream.database_id).await?;
-        match self.discover(stream, client, &streams).await {
-            Ok(snapshot) => Ok((streams, snapshot)),
-            Err(_) if client.has_discovery(stream.database_id) => {
-                let fresh = client.authoritative_streams(stream.database_id).await?;
-                let snapshot = self.discover(stream, client, &fresh).await?;
-                Ok((fresh, snapshot))
-            }
-            Err(error) => Err(error),
-        }
+        let snapshot = self.discover(stream, client, &streams).await?;
+        Ok((streams, snapshot))
     }
 
     /// Startup installs this exact verified entry. Never reselect by a moving head.

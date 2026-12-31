@@ -1,6 +1,10 @@
 //! A private copy of a database's current stream heads and latest signed snapshot.
 //! The relay publishes the entire object together. A missing or unusable object
 //! sends the reader back to the normal signed listing, never to an empty database.
+//!
+//! Current LastDB clients do not opt into this surface (relay-removal phase 2c);
+//! they use grant-admitted `log/streams` or Direct Sync discovery. Hosted relays
+//! still serve the opt-in for older clients until classic call counts reach zero.
 
 use mutation_log::{verify_named_snapshot, DatabaseId, NodeKey, SignedEntry, SNAPSHOT_STREAM};
 use serde::{Deserialize, Serialize};

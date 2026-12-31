@@ -145,6 +145,10 @@ builds hold Direct Sync so that one release can use either cloud storage
 (owner decision, 2026-12-27). Production has a read origin too, so a production
 home moves when it installs a release that names it (owner approval,
 2026-12-27). A moved home cannot run an older release. PR builds stay offline.
+Current clients no longer opt into classic hosted `log/streams` discovery
+(`x-lastdb-discovery: v1`); relay homes list with grant-admitted signed
+`log/streams`, and Direct Sync homes use the service-published discovery
+files (relay-removal phase 2c).
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 

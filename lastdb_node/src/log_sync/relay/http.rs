@@ -100,18 +100,6 @@ impl RelayClient {
         path: &'static str,
         placement: Option<(&'static str, &str)>,
     ) -> Result<(E::Answer, bool), CallError> {
-        self.call_with_discovery::<E>(request, path, placement)
-            .await
-            .map(|(answer, retried, _)| (answer, retried))
-    }
-
-    /// Only an opted-in, successful stream listing can provide the private URL.
-    pub(super) async fn call_with_discovery<E: Endpoint>(
-        &self,
-        request: &E::Request,
-        path: &'static str,
-        placement: Option<(&'static str, &str)>,
-    ) -> Result<(E::Answer, bool, Option<reqwest::header::HeaderValue>), CallError> {
         let database_id = E::database_id(request);
         self.permanent
             .lock()
@@ -161,11 +149,6 @@ impl RelayClient {
                 }
             };
             let status = resp.status();
-            let discovery = if placement == Some(relay_protocol::discovery::REQUEST) {
-                resp.headers().get(relay_protocol::discovery::URL).cloned()
-            } else {
-                None
-            };
             let text = match read_bounded_text(resp, path, retried + 1, raw.len(), status.as_u16())
                 .await
             {
@@ -191,7 +174,7 @@ impl RelayClient {
             };
             if status.as_u16() == relay_protocol::SUCCESS_STATUS {
                 let answer = decode_success::<E>(&text, path)?;
-                return Ok((answer, retried > 0, discovery));
+                return Ok((answer, retried > 0));
             }
             if matches!(status.as_u16(), 401 | 403 | 426) {
                 self.forget_discovery(database_id);
