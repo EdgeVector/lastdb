@@ -47,5 +47,5 @@ unpublished tag and draft, or publish a new version.
 
 ## App developers
 
-Depend on the package by version (`0.1.18` or later) and `import LastDB`.
+Depend on the package by version (`0.2.0` or later) and `import LastDB`.
 See `swift/README.md`.

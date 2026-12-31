@@ -18,7 +18,7 @@ LastDB is Dynamo-style NoSQL: point get by exact key, range under one hash key.
 
 1. Choose **File → Add Package Dependencies…**.
 2. Enter `https://github.com/EdgeVector/lastdb.git`.
-3. Set the dependency rule to **Up to Next Minor Version** and enter `0.1.18`, or a
+3. Set the dependency rule to **Up to Next Minor Version** and enter `0.2.0`, or a
    later version.
 4. Add the `LastDB` library product to your iOS or macOS app target.
 
