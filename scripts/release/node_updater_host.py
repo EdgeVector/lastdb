@@ -1,6 +1,5 @@
-"""The node side of the updater proof: a fresh synthetic home, the launchd service, the owner
-socket, and the broken candidate. Used by node_updater_proof.py. macOS only: Apple silicon is
-the one release target."""
+"""The node side of the updater proof: a fresh synthetic home, the launchd or systemd service, the
+owner socket, and the broken candidate. Used by node_updater_proof.py."""
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ import tempfile
 import time
 
 from node_updater_cleanup import OwnedCleanup
+from node_updater_systemd import SystemdCleanup, user_ctl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app_namespace  # noqa: E402
@@ -209,10 +209,11 @@ def running_build(sock, *, legacy=False):
 class Host:
     def __init__(self, *, default_home=False):
         require(os.environ.get("GITHUB_ACTIONS") == "true", "the updater operation runs only in CI")
-        require(sys.platform == "darwin", "the updater proof runs on macOS, the one release target")
+        require(sys.platform in ("darwin", "linux"), "the updater proof runs on macOS or Linux")
+        cleanup = OwnedCleanup if sys.platform == "darwin" else SystemdCleanup
         self.root = Path(tempfile.mkdtemp(prefix="lu-", dir="/tmp")).resolve()
         try:
-            self.owned_cleanup = OwnedCleanup(self.root if default_home else None)
+            self.owned_cleanup = cleanup(self.root if default_home else None)
         except BaseException:
             self.root.rmdir()
             raise
@@ -301,6 +302,12 @@ class Host:
         require(changed == 1, "config.toml has no soak_secs line")
         config.write_text(text)
 
+    def open_window(self):
+        config = self.home / "upgrade" / "config.toml"
+        text, changed = re.subn(r'^window = "[0-9:-]+"', 'window = "00:00-23:59"', config.read_text(), flags=re.M)
+        require(changed == 1, "config.toml has no window line")
+        config.write_text(text)
+
     def set_channel(self, channel):
         """`service install` writes the default channel (stable); the proof follows the list under test."""
         config = self.home / "upgrade" / "config.toml"
@@ -322,6 +329,9 @@ class Host:
                     print("\n".join(path.read_text(errors="replace").splitlines()[-40:]))
             print("== home top level:", sorted(p.name for p in self.home.iterdir()) if self.home.is_dir() else "missing")
             label = self.owned_cleanup.labels[LABEL][-1]
+            if sys.platform == "linux":
+                print(user_ctl("status", label + ".service", "--no-pager", "-l").stdout[-2000:])
+                return
             done = self.manager("/bin/launchctl", "print", f"gui/{os.getuid()}/{label}")
             print(f"== launchctl print: exit {done.returncode}; raw environment output omitted")
         except Exception as error:
@@ -340,9 +350,9 @@ class Host:
         restored = ", ".join(f"{name}:" + ("unset" if self.owned_cleanup.baselines[name] is None else
                                          "present-empty" if self.owned_cleanup.baselines[name] == "" else "present")
                              for name in sorted(self.owned_cleanup.attempted))
-        say(f"cleanup verified: jobs absent, owned processes exited, launchctl environment restored "
+        say(f"cleanup verified: jobs absent, owned processes exited, service environment restored "
             f"({len(self.owned_cleanup.attempted)} owned keys; {restored or 'none changed'}), "
-            f"owned plists/links/poll state/root absent; created jobs: {', '.join(created) or 'none'}")
+            f"owned job files/links/poll state/root absent; created jobs: {', '.join(created) or 'none'}")
 
 
 def upgrade_handoff_version():
@@ -370,6 +380,7 @@ def broken_pair(host, folder, version):
         done = subprocess.run(["cc", "-O1", *flags, "-o", str(folder / name), str(source)],
                               capture_output=True, text=True, timeout=120, check=False)
         require(done.returncode == 0, f"cc failed: {done.stderr[-500:]}")
-        subprocess.run(["codesign", "--force", "--sign", "-", str(folder / name)], check=True, timeout=60)
+        if sys.platform == "darwin":
+            subprocess.run(["codesign", "--force", "--sign", "-", str(folder / name)], check=True, timeout=60)
     source.unlink()
     return folder

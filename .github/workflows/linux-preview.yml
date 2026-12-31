@@ -1,0 +1,111 @@
+name: Linux preview install
+
+# Runs the install command of docs/install-linux.md, as written there, against the newest published
+# nightly: the PROD release list, the archive, `lastdb setup`, the systemd user service and the update
+# timer. The home is the empty ~/.lastdb of a throwaway runner. Upgrades from one release to the next
+# are proven by node-list-publish.yml.
+on:
+  schedule:
+    - cron: '47 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-preview
+  cancel-in-progress: false
+
+# CI homes must not count as installs. The home also records this (docs/privacy.md).
+env:
+  LASTDB_TELEMETRY: "off"
+
+jobs:
+  install:
+    name: documented install (${{ matrix.arch }})
+    if: github.repository == 'EdgeVector/lastdb' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start the systemd user manager
+        run: |
+          set -euo pipefail
+          sudo loginctl enable-linger "$USER"
+          uid=$(id -u)
+          for _ in $(seq 1 30); do [ -S "/run/user/$uid/bus" ] && break; sleep 1; done
+          test -S "/run/user/$uid/bus"
+          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
+      - name: Install with the command in docs/install-linux.md
+        run: |
+          set -euo pipefail
+          test ! -e "$HOME/.lastdb"
+          awk '/^## Install$/ {on=1} on && /^```$/ {exit} code {print} on && /^```sh$/ {code=1}' \
+            docs/install-linux.md > "$RUNNER_TEMP/install.sh"
+          grep -q 'setup --non-interactive' "$RUNNER_TEMP/install.sh"
+          bash "$RUNNER_TEMP/install.sh" | tee "$RUNNER_TEMP/setup.out"
+      - name: The service runs, starts at login, and has its update timer
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          lastdb --version
+          for unit in com.edgevector.lastdbd.service lastdb-upgrade.timer; do
+            test "$(systemctl --user is-active "$unit")" = active
+            test "$(systemctl --user is-enabled "$unit")" = enabled
+          done
+          lastdb status
+          lastdb upgrade --status
+      - name: The node comes back after the user manager restarts, as at login
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          uid=$(id -u)
+          before=$(systemctl --user show -p MainPID --value com.edgevector.lastdbd.service)
+          sudo systemctl restart "user@$uid.service"
+          for _ in $(seq 1 60); do
+            after=$(systemctl --user show -p MainPID --value com.edgevector.lastdbd.service || true)
+            if [ "${after:-0}" != 0 ] && [ "$after" != "$before" ] && lastdb status; then break; fi
+            sleep 1
+          done
+          test "$(systemctl --user is-active com.edgevector.lastdbd.service)" = active
+          test "$after" != "$before"
+          lastdb status
+      - name: Check for an update now, the way the timer does
+        run: |
+          set -euo pipefail
+          systemctl --user start lastdb-upgrade.service
+          journalctl --user -u lastdb-upgrade.service -n 10 --no-pager -o cat
+      - name: Service log
+        if: failure()
+        run: |
+          systemctl --user status com.edgevector.lastdbd.service --no-pager -l || true
+          tail -n 40 "$HOME"/.lastdb/logs/*.log || true
+      - name: Remove the service with the documented command
+        if: always()
+        run: |
+          set -euo pipefail
+          systemctl --user disable --now lastdb-upgrade.timer com.edgevector.lastdbd.service
+          test "$(systemctl --user is-active com.edgevector.lastdbd.service || true)" = inactive
+
+  notify:
+    name: Notify on failure
+    needs: install
+    if: always() && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/notify-scheduled-failure.yml
+    with:
+      workflow_file: linux-preview.yml
+      job_results: ${{ needs.install.result }}

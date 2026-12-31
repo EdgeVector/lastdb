@@ -121,13 +121,17 @@ jobs:
     name: build (${{ matrix.target }})
     needs: plan
     if: needs.plan.outputs.skip != 'true'
-    # Apple silicon only: the Homebrew formula uses only this target.
+    # Homebrew installs the Apple silicon build. The Linux builds are a preview.
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     # The macOS cell signs and notarizes with the Apple credentials of this environment, which
     # accepts only protected main. A pull request build cannot reach it and signs ad hoc.

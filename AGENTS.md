@@ -235,10 +235,11 @@ release scripts. The no-tests policy applies outside these scoped operations.
 ### Scoped extension: stable release qualification
 
 The release flow runs in CI. Its gate is a smoke test that runs the release and
-finishes in under 10 minutes; it does not wait out a fixed period. Releases are
-limited to Apple silicon: the stable and nightly workflows build, smoke test
-and publish only `aarch64-apple-darwin`, and the smoke test runs that signed,
-notarized bundle on a macOS arm64 runner.
+finishes in under 10 minutes; it does not wait out a fixed period. The stable
+and nightly workflows build, probe and publish `aarch64-apple-darwin` and, as a
+preview, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. The smoke
+test runs the signed, notarized macOS bundle on a macOS arm64 runner. Homebrew
+installs only the macOS build. The updater proof runs on each target.
 
 This authorizes the release smoke test in
 `.github/workflows/stable-release.yml`,

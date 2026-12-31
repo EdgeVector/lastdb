@@ -14,7 +14,7 @@ manifest version. Check registry support before planning a release.
 ## Create an app and write a record
 
 Install a [LastDB release](../README.md#install-on-an-apple-silicon-mac)
-(or [build it on Linux](install-linux.md)) with
+(or the [Linux preview](install-linux.md)) with
 `lastdb dev init` (or `lastdb app new`, which creates the same starter),
 Python 3, and [Bun](https://bun.sh/) 1.2 or newer. Use Bun to resolve the SDK
 and commit the resulting `bun.lock` with the app.

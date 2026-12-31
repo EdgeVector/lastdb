@@ -276,6 +276,11 @@ pub(super) fn write_definition(label: &str, home: &Path, stop_secs: u64) -> Resu
     super::state::atomic_write(&path, text.as_bytes(), 0o644)?;
     if !is_mac() {
         ctl(SYSTEMCTL, &["--user", "daemon-reload"])?;
+        // `start` alone lasts until the user manager exits. `enable` starts the node again at login.
+        let out = ctl(SYSTEMCTL, &["--user", "enable", &unit_name(label)])?;
+        if !out.ok {
+            return Err(format!("cannot enable the service: {}", out.stderr.trim()));
+        }
     }
     Ok(())
 }

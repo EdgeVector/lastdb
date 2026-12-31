@@ -77,7 +77,6 @@ def prove_cross_format(_relay, previous, args, summary):
     when `min_reader` is above the home's writer). Do not require the pre-33 "different home
     format" sentence.
     """
-    require(sys.platform == "darwin", "cross-format upgrade proof runs on macOS")
     host = Host()
     host.env["LASTDB_APPS_ROOT"] = str(host.root / "apps")
     prev_pair = Path(previous["daemon"]).parent
