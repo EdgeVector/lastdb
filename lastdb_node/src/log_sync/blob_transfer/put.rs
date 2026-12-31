@@ -167,7 +167,7 @@ impl RelayClient {
         } else {
             let placement = route.recovery.then_some(relay_protocol::RECOVERY_PLACEMENT);
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_at::<BlobPut>(request, self.file_put_path(), header.or(placement))
+            self.call_with_placement::<BlobPut>(request, header.or(placement))
                 .await
         }
     }
@@ -227,8 +227,7 @@ impl RelayClient {
                 .await
         } else {
             let header = name.map(|value| (relay_protocol::headers::FILE_NAME, value));
-            self.call_at::<BlobPut>(&request, self.file_put_path(), header)
-                .await
+            self.call_with_placement::<BlobPut>(&request, header).await
         };
         match answer {
             Ok((answer, _))

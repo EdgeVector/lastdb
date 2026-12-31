@@ -112,8 +112,9 @@ POST /relay/v5/database/reset
 POST /relay/v5/log/changed
 ```
 
-`blob/*` stays served as the earlier name of the same file routes. Direct Sync sends
-`attachment/*`. `database/named` answers from grants and does not list stream heads.
+`blob/*` stays served as the earlier name of the same file routes. The node keeps signing
+`blob/*` and `log/streams` until the hosted relay serves `attachment/*` and `database/named`.
+`database/named` answers from grants and does not list stream heads.
 
 There is one protocol, `relay_protocol::PROTOCOL` (`"5"`), under `/relay/v5/`. The LastDB node
 and the reference relay of this repository speak it and no other.

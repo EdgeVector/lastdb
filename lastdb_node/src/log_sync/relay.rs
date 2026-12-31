@@ -78,8 +78,6 @@ pub(super) struct RelayClient {
     permanent: Mutex<HashMap<String, u16>>,
     /// Highest confirmed relay `head_seq` observed for this device's own stream, per database id.
     own_heads: Mutex<HashMap<String, u64>>,
-    /// Direct Sync homes send file traffic to `attachment/*`. Classic homes keep `blob/*`.
-    pub(super) attachment_routes: bool,
 }
 
 /// Calls that one turn sends to the relay at once, and the connections kept open for them. Each
@@ -127,7 +125,6 @@ impl RelayClient {
             upgrades: Mutex::default(),
             permanent: Mutex::default(),
             own_heads: Mutex::default(),
-            attachment_routes: false,
         })
     }
 
@@ -178,7 +175,6 @@ impl RelayClient {
             mutation_log::NodeKey::from_bytes(host.keypair.public_key_bytes()).to_hex();
         let stream = super::device::device_id(&host.home)?;
         let mut client = Self::new(base, signing_key, signer_hex, &stream)?;
-        client.attachment_routes = host.direct_r2;
         client.refresh_usage(host);
         Ok(client)
     }

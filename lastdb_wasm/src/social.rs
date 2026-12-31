@@ -89,7 +89,6 @@ fn stream_question(node: &Node, req: &Request) -> Result<Value, String> {
     Ok(json!({
         "signer": asked.signer,
         "database": database,
-        "path": asked.path,
         "issued_at": issued_at,
         "nonce": nonce,
         "body": asked.body,

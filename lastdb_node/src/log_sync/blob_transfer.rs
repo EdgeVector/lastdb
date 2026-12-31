@@ -27,45 +27,6 @@ use tokio::fs;
 
 use super::relay::RelayClient;
 use put::PutRoute;
-use relay_protocol::Route;
-
-impl RelayClient {
-    /// File upload path. Direct Sync uses `attachment/put`; classic homes keep `blob/put`.
-    pub(super) fn file_put_path(&self) -> &'static str {
-        if self.attachment_routes {
-            Route::AttachmentPut.path()
-        } else {
-            Route::BlobPut.path()
-        }
-    }
-
-    /// File download path. Direct Sync uses `attachment/get`; classic homes keep `blob/get`.
-    pub(super) fn file_get_path(&self) -> &'static str {
-        if self.attachment_routes {
-            Route::AttachmentGet.path()
-        } else {
-            Route::BlobGet.path()
-        }
-    }
-
-    /// File listing path. Direct Sync uses `attachment/list`; classic homes keep `blob/list`.
-    pub(super) fn file_list_path(&self) -> &'static str {
-        if self.attachment_routes {
-            Route::AttachmentList.path()
-        } else {
-            Route::BlobList.path()
-        }
-    }
-
-    /// File drop path. Direct Sync uses `attachment/drop`; classic homes keep `blob/drop`.
-    pub(super) fn file_drop_path(&self) -> &'static str {
-        if self.attachment_routes {
-            Route::AttachmentDrop.path()
-        } else {
-            Route::BlobDrop.path()
-        }
-    }
-}
 
 /// Starts the error of a `blob.put` begin that the relay refused for the size of the blob.
 /// The relay answered HTTP 400 with code `invalid_request` and field `bytes`: it holds a limit
