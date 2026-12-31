@@ -29,7 +29,11 @@ impl Request {
     }
 
     pub(crate) fn number_or_zero(&self, name: &str) -> u64 {
-        self.0[name].as_u64().unwrap_or(0)
+        self.number_or(name, 0)
+    }
+
+    pub(crate) fn number_or(&self, name: &str, other: u64) -> u64 {
+        self.0[name].as_u64().unwrap_or(other)
     }
 
     pub(crate) fn strings(&self, name: &str) -> Vec<String> {

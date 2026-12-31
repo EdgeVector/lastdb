@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
 use crate::log_sync::direct_r2::reader::Source;
+use crate::log_sync::direct_r2::texts::NO_LOCATOR;
 use crate::log_sync::direct_r2::DirectRead;
 use crate::share_link::{self, OpenedLink};
 
@@ -27,10 +28,7 @@ impl DirectLink {
     /// # Errors
     /// Refuses a relay-only link or malformed owner / locator / key material.
     pub(in crate::log_sync) fn from_opened(opened: &OpenedLink) -> Result<Self, String> {
-        let locator = opened
-            .owner_locator()
-            .ok_or("direct R2 share link is missing an owner locator")?
-            .to_owned();
+        let locator = opened.owner_locator().ok_or(NO_LOCATOR)?.to_owned();
         if relay_protocol::decode_hex32(&locator).is_none() {
             return Err("direct R2 owner_locator is not 64 lowercase hex digits".into());
         }

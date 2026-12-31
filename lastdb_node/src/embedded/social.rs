@@ -17,7 +17,7 @@ use fold_db::schema::types::field::HashRangeFilter;
 use fold_db::schema::types::{CasExpectation, KeyValue, Mutation, MutationType};
 use lastdb_api::FieldValues;
 
-use super::member_write::{self, Path};
+use super::member_write::{self, DeleteResult, Path, WriteResult};
 use super::setup;
 use super::social_file;
 use super::Node;
@@ -59,13 +59,13 @@ pub struct SocialRecord {
 }
 
 impl Node {
-    /// Write one record. Returns its revision.
+    /// Write one record: applied at once, or pending where this node may only propose.
     ///
     /// # Errors
     ///
     /// The schema was not declared for this database, the key does not match
     /// the schema, a file's content hash is not the key, or the write was refused.
-    pub fn put_record(&self, write: SocialWrite<'_>) -> Result<String, String> {
+    pub fn put_record(&self, write: SocialWrite<'_>) -> Result<WriteResult, String> {
         self.with_host(|host| self.runtime().block_on(put(host, write)))
     }
 
@@ -87,8 +87,7 @@ impl Node {
         })
     }
 
-    /// Delete the live record at this key, the owner's delete. Returns false
-    /// when the key holds no live record. A record a member's proposal wrote
+    /// Delete the live record at this key, the owner's delete. A record a member's proposal wrote
     /// is deleted the same way: the owner decides what its database keeps.
     ///
     /// # Errors
@@ -101,7 +100,7 @@ impl Node {
         schema: &str,
         hash: &str,
         range: Option<&str>,
-    ) -> Result<bool, String> {
+    ) -> Result<DeleteResult, String> {
         self.with_host(|host| {
             self.runtime()
                 .block_on(member_write::delete(host, database, schema, hash, range))
@@ -166,7 +165,7 @@ impl Node {
     }
 }
 
-async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String, String> {
+async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<WriteResult, String> {
     let store = opened(host, write.database, write.schema).await?;
     let key = address(&store, write.schema, write.hash, write.range).await?;
     if let Some(file) = &write.file {
@@ -179,7 +178,9 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         Path::Commit(note) => mutation.log_note = note,
         Path::Propose => {
             let has_file = write.file.is_some() || write.inline.is_some();
-            return member_write::propose(host, write.database, &mutation, has_file).await;
+            let mutation_id =
+                member_write::propose(host, write.database, &mutation, has_file).await?;
+            return Ok(WriteResult::Pending { mutation_id });
         }
     }
     attach(&store, &mut mutation, &write)?;
@@ -188,10 +189,11 @@ async fn put(host: &crate::host::Host, write: SocialWrite<'_>) -> Result<String,
         .write_mutations_receipt(vec![mutation])
         .await
         .map_err(|error| error.to_string())?;
-    crate::log_sync::note_write(&host.home, write.database);
     let found = read_live(&store, write.schema, &key).await?;
     found
-        .map(|record| record.revision)
+        .map(|record| WriteResult::Applied {
+            revision: record.revision,
+        })
         .ok_or_else(|| "the record did not commit".to_owned())
 }
 

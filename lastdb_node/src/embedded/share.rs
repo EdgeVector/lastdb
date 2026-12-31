@@ -116,7 +116,6 @@ impl Node {
                 .runtime()
                 .block_on(Box::pin(chain_grant::remove_member(host, &id, grantee)))
                 .map_err(|error| error.reply().message.into_owned())?;
-            crate::log_sync::note_write(&host.home, &id);
             signed_grant(reply)
         })
     }
@@ -178,7 +177,6 @@ impl Node {
                 .runtime()
                 .block_on(Box::pin(chain_grant::grant(host, &id, request)))
                 .map_err(|error| error.reply().message.into_owned())?;
-            crate::log_sync::note_write(&host.home, &id);
             Ok(SignedGrant {
                 entry_hash: reply.entry_id,
                 role: role_name(role).to_owned(),

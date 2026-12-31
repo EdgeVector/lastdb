@@ -20,6 +20,67 @@ use super::social;
 use crate::host::Host;
 use crate::log_sync::WritePath;
 
+/// What became of a write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteResult {
+    /// The record is stored, at this revision.
+    Applied { revision: String },
+    /// This node may only propose here. An owner device decides it, and
+    /// [`super::Node::write_status`] says how.
+    Pending { mutation_id: String },
+}
+
+/// What became of a delete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteResult {
+    /// The key held no live record.
+    NotFound,
+    Deleted,
+    /// As [`WriteResult::Pending`].
+    Pending {
+        mutation_id: String,
+    },
+}
+
+/// What became of a write that waits for the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteState {
+    /// Not decided, or the decision has not arrived.
+    Pending,
+    /// The owner took it. Final.
+    Published,
+    /// The owner did not take it. Final.
+    NotAccepted,
+    /// This node proposed nothing under that id.
+    Unknown,
+}
+
+impl super::Node {
+    /// What became of a write that [`WriteResult::Pending`] named. It reads this node's own
+    /// store: the owner's decision arrives with a sync.
+    ///
+    /// # Errors
+    ///
+    /// There is no such database, `mutation_id` is not an id, or the read failed.
+    pub fn write_status(&self, database: &str, mutation_id: &str) -> Result<WriteState, String> {
+        let mutation =
+            uuid::Uuid::parse_str(mutation_id).map_err(|_| "a mutation id is a UUID".to_owned())?;
+        self.with_host(|host| {
+            let id = id_of(host, database)?;
+            let status = self
+                .runtime()
+                .block_on(crate::log_sync::write_status(host, &id, &mutation))
+                .map_err(|error| error.to_string())?;
+            Ok(match status {
+                "published" => WriteState::Published,
+                "not_accepted" => WriteState::NotAccepted,
+                "unknown" => WriteState::Unknown,
+                _ => WriteState::Pending,
+            })
+        })
+    }
+}
+
 /// How this node commits a write in one database.
 pub(super) enum Path {
     /// Commit in the store. The note, when present, cites the member's write grant.
@@ -46,7 +107,7 @@ pub(super) async fn path(host: &Host, database: &str, store: &FoldDB) -> Result<
     }
 }
 
-/// Sign `mutation` as a proposal to `database`. Returns `pending:<proposal id>`.
+/// Sign `mutation` as a proposal to `database`. Returns its mutation id.
 pub(super) async fn propose(
     host: &Host,
     database: &str,
@@ -107,8 +168,7 @@ pub(super) async fn propose(
     crate::log_sync::submit_share_write(host, &id, &proposal, &bytes)
         .await
         .map_err(|error| error.to_string())?;
-    crate::log_sync::note_write(&host.home, &id);
-    Ok(format!("pending:{proposal}"))
+    Ok(proposal.to_string())
 }
 
 fn id_of(host: &Host, database: &str) -> Result<String, String> {
@@ -118,18 +178,18 @@ fn id_of(host: &Host, database: &str) -> Result<String, String> {
 }
 
 /// Delete the live record at this key: the owner's delete commits, a member's delete of
-/// a record it created is a proposal. Returns false when the key holds no live record.
+/// a record it created is a proposal.
 pub(super) async fn delete(
     host: &Host,
     database: &str,
     schema: &str,
     hash: &str,
     range: Option<&str>,
-) -> Result<bool, String> {
+) -> Result<DeleteResult, String> {
     let store = social::opened(host, database, schema).await?;
     let key = social::address(&store, schema, hash, range).await?;
     let Some(live) = social::read_live(&store, schema, &key).await? else {
-        return Ok(false);
+        return Ok(DeleteResult::NotFound);
     };
     let mut mutation = Mutation::with_uuid(
         uuid::Uuid::new_v4().to_string(),
@@ -146,8 +206,8 @@ pub(super) async fn delete(
     match path(host, database, &store).await? {
         Path::Commit(note) => mutation.log_note = note,
         Path::Propose => {
-            propose(host, database, &mutation, false).await?;
-            return Ok(true);
+            let mutation_id = propose(host, database, &mutation, false).await?;
+            return Ok(DeleteResult::Pending { mutation_id });
         }
     }
     store
@@ -155,6 +215,5 @@ pub(super) async fn delete(
         .write_mutations_receipt(vec![mutation])
         .await
         .map_err(|error| error.to_string())?;
-    crate::log_sync::note_write(&host.home, database);
-    Ok(true)
+    Ok(DeleteResult::Deleted)
 }

@@ -8,17 +8,20 @@
 //! the owner deletes it, and the friend sees it gone. The invite protocol is the app's,
 //! not LastDB's; this program plays a sample app's part. This program does not sleep.
 
-use std::path::{Path, PathBuf};
+mod support;
+
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use lastdb_ffi::{Node, RecordWrite};
+use lastdb_ffi::{DeleteResult, Node, RecordWrite, WriteResult, WriteState};
 use serde_json::{Number, Value};
 use sha2::{Digest, Sha256};
 
+use support::{drain, hex, now_ms, path, response_address, start_relay, until};
+
 type AnyJson = Value; // People invite mailbox payload (contract open JSON)
 
-const SETUP: &[u8] = include_bytes!("../../fixtures/phone-setup-v1.json");
+const SETUP: &[u8] = include_bytes!("../../../fixtures/phone-setup-v1.json");
 const APP: &str = "people";
 const INVITE: &str = "sample-invite-v1";
 const ACCEPT: &str = "sample-accept-v1";
@@ -259,6 +262,7 @@ fn comment(pair: &Pair) -> Result<(), String> {
         ("social_comment_text", Value::String("nice".into())),
         ("created_at", Value::String("2026-12-11T10:00:00Z".into())),
     ]);
+    let seen = friend.changes(friends, 0).map_err(err)?;
     let pending = put(
         friend,
         friends,
@@ -267,24 +271,39 @@ fn comment(pair: &Pair) -> Result<(), String> {
         Some("c1"),
         &comment,
     )?;
-    if !pending.starts_with("pending:") {
+    let WriteResult::Pending { mutation_id } = pending else {
         return Err("a member's comment was not a proposal".into());
+    };
+    if friend.write_status(friends, &mutation_id).map_err(err)? != WriteState::Pending {
+        return Err("a comment that nobody decided was not pending".into());
     }
     until(friend, "the owner accepted the friend's comment", || {
-        owner.sync_tick().map_err(err)?;
+        owner.sync(0).map_err(err)?;
         read(owner)
     })?;
     drain(owner)?;
     until(friend, "the friend read its accepted comment", || {
         read(friend)
     })?;
+    until(friend, "the friend's comment was published", || {
+        let state = friend.write_status(friends, &mutation_id).map_err(err)?;
+        Ok(state == WriteState::Published)
+    })?;
+    let page = friend.changes(friends, seen.head).map_err(err)?;
+    let named = page
+        .changes
+        .iter()
+        .any(|one| one.schema == "social/Comment" && one.hash.as_deref() == Some(hash.as_str()));
+    if page.id != seen.id || page.gap || !named {
+        return Err("the change list did not name the accepted comment".into());
+    }
     if put(friend, friends, "social/Post", POST, None, &post()).is_ok() {
         return Err("a member changed a record it did not create".into());
     }
-    if !owner
+    let deleted = owner
         .delete_record(friends, "social/Comment", &hash, Some("c1".into()))
-        .map_err(err)?
-    {
+        .map_err(err)?;
+    if deleted != DeleteResult::Deleted {
         return Err("the owner's delete found no comment".into());
     }
     drain(owner)?;
@@ -315,7 +334,7 @@ fn put(
     hash: &str,
     range: Option<&str>,
     record: &AnyJson,
-) -> Result<String, String> {
+) -> Result<WriteResult, String> {
     node.put_record(RecordWrite {
         database: database.to_owned(),
         schema: schema.to_owned(),
@@ -326,74 +345,4 @@ fn put(
         inline_file: None,
     })
     .map_err(err)
-}
-
-/// Run sync turns on `node` until `done` holds, at most [`TURNS`].
-fn until(
-    node: &Node,
-    what: &str,
-    mut done: impl FnMut() -> Result<bool, String>,
-) -> Result<(), String> {
-    for _ in 0..TURNS {
-        node.sync_tick().map_err(err)?;
-        if done()? {
-            return Ok(());
-        }
-    }
-    Err(format!("not done after {TURNS} turns: {what}"))
-}
-
-fn drain(node: &Node) -> Result<(), String> {
-    until(node, "the spool was acknowledged", || {
-        Ok(!node.spool_pending().map_err(err)?)
-    })
-}
-
-/// `SHA-256("people-invite-response-v1" ‖ 0x00 ‖ secret bytes)`, the spec's response address.
-fn response_address(secret_hex: &str) -> String {
-    let secret: Vec<u8> = (0..secret_hex.len())
-        .step_by(2)
-        .filter_map(|i| u8::from_str_radix(&secret_hex[i..i + 2], 16).ok())
-        .collect();
-    let mut digest = Sha256::new();
-    digest.update(b"people-invite-response-v1");
-    digest.update([0u8]);
-    digest.update(&secret);
-    hex(&digest.finalize())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-fn path(root: &Path, name: &str) -> String {
-    root.join(name).display().to_string()
-}
-
-fn start_relay(home: &Path) -> Result<std::net::SocketAddr, String> {
-    std::fs::create_dir_all(home).map_err(err)?;
-    let (ready, bound) = tokio::sync::oneshot::channel();
-    let home = PathBuf::from(home);
-    std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        if let Err(error) = rt.block_on(reference_relay::serve_local_ready(home, 0, Some(ready))) {
-            eprintln!("share_proof: relay stopped: {error}");
-        }
-    });
-    bound
-        .blocking_recv()
-        .map_err(|_| "the relay did not bind".to_owned())
 }

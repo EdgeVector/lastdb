@@ -1,6 +1,9 @@
 //! Every database of the home takes its own turns, side by side. Local writes interrupt idle
 //! polling, but only an explicit retry interrupts a refusal.
 
+#[cfg(feature = "embedded")]
+mod once;
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -20,6 +23,8 @@ use crate::host::cloud_sync::BlockedUploadStatus;
 use crate::host::Host;
 use crate::log_sync::direct_r2::AdmissionError;
 use crate::log_sync::{publish_state, wake, Waited};
+#[cfg(feature = "embedded")]
+pub(super) use once::sync;
 
 /// A turn that ended. `driver` is `None` when the database did not connect.
 struct Ended {
@@ -94,7 +99,7 @@ async fn connect(host: &Host) -> DevSupervisor {
             backoff = backoff.saturating_mul(2).min(Duration::from_secs(60));
         }
         if woken || Instant::now() >= next_public {
-            super::super::auto::public_turn(host).await;
+            super::super::auto::public_turn(host, Instant::now()).await;
             let joining = host
                 .owned
                 .rows()
@@ -274,43 +279,6 @@ async fn open_received(host: &Host, id: &str) -> Result<(), String> {
         }
         Waited::Failed(error) => Err(error),
     }
-}
-
-/// Exactly one turn of every database. Returns those that connected, or the first reason that
-/// an open database could not. A database the account may not store is not such a reason: its
-/// refusal is in the status, as on a relay home, and the turns of the others stand.
-#[cfg(feature = "embedded")]
-pub(super) async fn one_round(
-    host: &Host,
-    supervisor: &mut DevSupervisor,
-) -> Result<Vec<String>, String> {
-    supervisor.refresh(host);
-    supervisor.reset_all();
-    let mut running = Running::new();
-    let mut done = BTreeSet::new();
-    let mut ran = Vec::new();
-    let mut failed = None;
-    let mut uploads = Uploads::new();
-    loop {
-        start_due(host, supervisor, &mut running, &done);
-        let Some(mut ended) = running.next().await else {
-            break;
-        };
-        start_upload(host, supervisor, &mut ended, &uploads);
-        done.insert(ended.id.clone());
-        match &ended.result {
-            Err(error) if ended.driver.is_none() => {
-                let open = position(host, &ended.id).is_some();
-                if failed.is_none() && open && !error.is_payment() {
-                    failed = Some(error.message.clone());
-                }
-            }
-            _ => ran.push(ended.id.clone()),
-        }
-        finish(host, supervisor, ended);
-    }
-    while uploads.next().await.is_some() {}
-    failed.map_or(Ok(ran), Err)
 }
 
 /// Report a turn that ended and plan the next one of its database.

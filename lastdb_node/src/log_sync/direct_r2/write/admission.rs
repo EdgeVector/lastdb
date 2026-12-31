@@ -1,6 +1,7 @@
 //! Signed, bounded requests to the DEV admission origin.
 
 use super::{endpoint, Admission};
+use crate::log_sync::direct_r2::texts;
 use crate::log_sync::relay::{is_transient, retry_wait, sign_headers};
 use app_identity_crypto::{hex_lower, SigningKey};
 use cloud_log_storage::{
@@ -205,13 +206,13 @@ impl Admission {
         let mut response = request
             .send()
             .await
-            .map_err(|_| AdmissionError::text("direct R2 admission unavailable"))?;
+            .map_err(|_| AdmissionError::text(texts::NO_ADMISSION))?;
         let status = response.status();
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| AdmissionError::text("cannot read direct R2 admission reply"))?
+            .map_err(|_| AdmissionError::text(texts::NO_REPLY))?
         {
             if body.len().saturating_add(chunk.len()) > relay_protocol::MAX_ANSWER_BYTES {
                 return Err(AdmissionError::text(

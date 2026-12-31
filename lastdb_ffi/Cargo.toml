@@ -55,7 +55,7 @@ required-features = ["embedded", "proofs"]
 
 [[bin]]
 name = "share_proof"
-path = "src/bin/share_proof.rs"
+path = "src/bin/share_proof/main.rs"
 bench = false
 test = false
 required-features = ["embedded", "proofs"]

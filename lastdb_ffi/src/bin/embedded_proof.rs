@@ -57,7 +57,7 @@ fn prove() -> Result<(), String> {
     writer
         .put(namespace, "seed", "present")
         .map_err(|error| error.to_string())?;
-    writer.sync_tick().map_err(|error| error.to_string())?;
+    writer.sync(0).map_err(|error| error.to_string())?;
     let peer_home = homes.root.join("peer");
     writer
         .restore_peer(&peer_home, &homes.relay)

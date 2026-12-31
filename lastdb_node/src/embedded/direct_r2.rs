@@ -1,16 +1,19 @@
 //! Embedded/FFI entry points for DEV direct-R2 open, sync, and restore.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use zeroize::Zeroizing;
 
 use super::{normalize_relay_url, run_on_worker, runtime, Node};
 use crate::host::{lock_home, Host};
 use crate::log_sync::direct_r2::{
-    mark_restored_home, prepare_embedded, read_origin_for, require_environment,
-    restore_dev_owner_from, tick_embedded, validate_read_origin, DevSupervisor,
+    auto, mark_restored_home, prepare_embedded, read_origin_for, require_environment,
+    restore_dev_owner_from, sync_embedded, validate_read_origin, DevSupervisor,
 };
+use crate::log_sync::sync_report::Ended;
 use crate::profile::endpoints::Environment;
 use lastdb_cloud_api::scalar::AccountId;
 
@@ -95,9 +98,6 @@ pub(super) fn prepare_automatic(
     seed: Option<&Zeroizing<[u8; 32]>>,
     relay_url: Option<&str>,
 ) -> Result<bool, String> {
-    use crate::log_sync::direct_r2::auto;
-    use crate::profile::endpoints::Environment;
-
     let marked = || {
         !matches!(
             home.join(crate::host::R2_MODE).symlink_metadata(),
@@ -141,8 +141,8 @@ fn open_at(
     let relay_url = normalize_relay_url(relay_url)?;
     let lock = lock_home(home)?;
     let bytes = seed.map(|seed| &**seed);
-    crate::log_sync::direct_r2::auto::enable(home, bytes)?;
-    crate::log_sync::direct_r2::auto::validate(home, bytes)?;
+    auto::enable(home, bytes)?;
+    auto::validate(home, bytes)?;
     let rt = runtime()?;
     let host = boot_direct(&rt, home, seed)?;
     if !host.direct_r2 {
@@ -173,25 +173,26 @@ fn boot_direct(
     })
 }
 
-/// One direct-R2 sync turn. Prepares the supervisor on first use after connect.
-pub(super) fn sync_tick(node: &Node) -> Result<Vec<String>, String> {
-    let host = node.with_host(|host| {
-        if !host.direct_r2 {
-            return Err("this home is not enrolled for direct R2 sync".into());
-        }
-        Ok(Arc::clone(host))
-    })?;
-    if !crate::cloud::sync_enabled(&host.home) {
-        return Ok(Vec::new());
-    }
+/// One Direct Sync round, going on until `until`. Prepares the supervisor on first use after
+/// connect.
+pub(super) fn sync(node: &Node, until: Instant) -> Result<BTreeMap<String, Ended>, String> {
+    let host = node.with_host(|host| Ok(Arc::clone(host)))?;
     let direct = node.direct_handle();
     run_on_worker(node.runtime(), async move {
         if !crate::cloud::sync_enabled(&host.home) {
-            return Ok(Vec::new());
+            return Ok(BTreeMap::new());
         }
-        if crate::log_sync::direct_r2::auto::unenrolled(&host.home) {
-            crate::log_sync::direct_r2::auto::public_turn(&host).await;
-            return Ok(Vec::new());
+        if auto::unenrolled(&host.home) {
+            let turns = auto::public_turn(&host, until).await.into_iter();
+            return Ok(turns
+                .map(|(id, turn)| {
+                    let ended = turn.map_or_else(
+                        |error| Ended::failed(&error),
+                        |step| Ended::clean(step.more, step.moved),
+                    );
+                    (id, ended)
+                })
+                .collect());
         }
         let (existing, read_origin) = {
             let mut state = lock_handle(&direct);
@@ -201,12 +202,12 @@ pub(super) fn sync_tick(node: &Node) -> Result<Vec<String>, String> {
             Some(supervisor) => supervisor,
             None => match prepare_embedded(&host, read_origin.as_deref())? {
                 Some(supervisor) => supervisor,
-                None => return Ok(Vec::new()),
+                None => return Ok(BTreeMap::new()),
             },
         };
-        let ran = tick_embedded(&host, &mut supervisor).await;
+        let ended = sync_embedded(&host, &mut supervisor, until).await;
         lock_handle(&direct).supervisor = Some(supervisor);
-        ran
+        ended
     })
 }
 

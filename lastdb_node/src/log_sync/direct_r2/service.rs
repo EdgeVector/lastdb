@@ -3,7 +3,13 @@
 
 use super::supervisor::DevSupervisor;
 use crate::host::Host;
+#[cfg(feature = "embedded")]
+use crate::log_sync::sync_report::Ended;
+#[cfg(feature = "embedded")]
+use std::collections::BTreeMap;
 use std::sync::{atomic::AtomicBool, Arc};
+#[cfg(feature = "embedded")]
+use std::time::Instant;
 
 mod status;
 mod turns;
@@ -33,19 +39,20 @@ pub(crate) fn prepare_embedded(
     prepare(host, super::startup::connection_url(host)?, origin).map(Some)
 }
 
-/// One embedded sync turn for every database. Every tick is an explicit retry.
+/// One sync of every database, going on until `until`. Every call is an explicit retry.
 #[cfg(feature = "embedded")]
-pub(crate) async fn tick_embedded(
+pub(crate) async fn sync_embedded(
     host: &Host,
     supervisor: &mut DevSupervisor,
-) -> Result<Vec<String>, String> {
+    until: Instant,
+) -> Result<BTreeMap<String, Ended>, String> {
     if !crate::cloud::sync_enabled(&host.home) {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     }
     if !turns::connected(host, supervisor.relay()) {
         return Err("Direct Sync requires an active cloud connection for this home".into());
     }
-    turns::one_round(host, supervisor).await
+    Ok(turns::sync(host, supervisor, until).await)
 }
 
 pub(crate) async fn serve(host: Arc<Host>, stop: Arc<AtomicBool>) {

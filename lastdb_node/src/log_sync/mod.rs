@@ -50,6 +50,8 @@ mod relay;
 mod send;
 mod spawn;
 mod stream_reader;
+#[cfg(feature = "embedded")]
+pub(crate) mod sync_report;
 pub(crate) mod usage;
 mod waiting;
 mod wake;
@@ -77,10 +79,12 @@ pub(crate) use personal::pending;
 pub use personal::{account_databases, restore_databases, RestoreReport, SnapshotBase};
 pub(crate) use personal::{read_attachment, ExportStream};
 // A member's proposal: the owner socket's write call, and the embedded node's record write.
+#[cfg(any(feature = "embedded", not(target_os = "ios")))]
+pub(crate) use proposal::status as write_status;
 pub(crate) use proposal::submit as submit_share_write;
 // The owner socket is the only caller. An embedded or iOS build has no socket.
 #[cfg(not(any(feature = "embedded", target_os = "ios")))]
-pub(crate) use proposal::{status as write_status, ContributionError};
+pub(crate) use proposal::ContributionError;
 pub use relay::hung_relay_must_timeout;
 
 /// Resolve the relay base URL for one registered database entry.
@@ -236,7 +240,11 @@ pub async fn catch_up_at_start(host: &Arc<crate::host::Host>) {
     // A database that waits for a newer LastDB refuses local writes from the first request.
     personal::hold::derive_at_start(host).await;
 }
-pub use spawn::{note_write, spawn, sync_changed, sync_once, Versions};
+pub use spawn::spawn;
+#[cfg(feature = "embedded")]
+pub(crate) use spawn::sync_once;
+#[cfg(feature = "embedded")]
+pub use sync_report::{DatabaseSync, SyncOutcome, SyncReport};
 
 /// Ask the embedded catch-up to run for `database_id`. The shipping daemon
 /// does not call this: a device that fell behind re-execs instead.

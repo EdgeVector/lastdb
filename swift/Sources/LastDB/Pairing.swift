@@ -75,23 +75,23 @@ public final class LastDBPairing: @unchecked Sendable {
 
     public func start() async throws -> String {
         let path = dataDirectory.path
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             try LastDBUniFFI.pairingStart(dataDir: path)
-        }.value
+        }
     }
 
     public func poll(payload: String) async throws -> PairingPreview? {
         let path = dataDirectory.path
-        return try await Task.detached(priority: .userInitiated) {
+        return try await onNodeThread {
             try LastDBUniFFI.pairingPoll(dataDir: path, payload: payload)
-        }.value
+        }
     }
 
     @discardableResult
     public func commit(payload: String, fingerprint: String) async throws -> PairingImported {
-        try await Task.detached(priority: .userInitiated) {
+        try await onNodeThread {
             try self.commitSynchronously(payload: payload, fingerprint: fingerprint)
-        }.value
+        }
     }
 
     private func commitSynchronously(payload: String, fingerprint: String) throws -> PairingImported {

@@ -152,7 +152,7 @@ fn synced_body(node: &Node, namespace: &str, key: &str) -> Result<String, String
     // The schema arrives on the log. A read before that turn would create a
     // local schema, so the first reads wait until a few turns have run.
     for turn in 0..12 {
-        node.sync_tick().map_err(|error| error.to_string())?;
+        node.sync(0).map_err(|error| error.to_string())?;
         if turn < 3 {
             continue;
         }

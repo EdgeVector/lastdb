@@ -643,27 +643,6 @@ public protocol NodeProtocol: AnyObject, Sendable {
     func put(namespace: String, key: String, body: String) throws 
     
     /**
-     * One sync turn that skips the databases the relay reports unchanged, and returns the ids of
-     * the databases whose turn ran: the ones whose records may have changed. A relay that does
-     * not serve `log.changed` runs and returns every database.
-     *
-     * # Errors
-     *
-     * The node is closed, or catch-up could not reopen the store.
-     */
-    func syncChanged() throws  -> [String]
-    
-    /**
-     * One sync turn. An embedded build that fell behind catches up in this
-     * process before returning.
-     *
-     * # Errors
-     *
-     * The node is closed, or catch-up could not reopen the store.
-     */
-    func syncTick() throws 
-    
-    /**
      * Add the database a received read link names, under `name`.
      *
      * # Errors
@@ -849,15 +828,14 @@ public protocol NodeProtocol: AnyObject, Sendable {
     func createDatabase(name: String, setup: Data) throws  -> DatabaseInfo
     
     /**
-     * Delete the live record at this key (the owner's delete). Returns false
-     * when the key holds no live record.
+     * Delete the live record at this key: at once, or pending where this node may only propose.
      *
      * # Errors
      *
      * The schema is outside the setup, the record changed during the delete,
      * or the write was refused.
      */
-    func deleteRecord(database: String, schema: String, hash: String, range: String?) throws  -> Bool
+    func deleteRecord(database: String, schema: String, hash: String, range: String?) throws  -> DeleteResult
     
     /**
      * This home's device id, 64 lowercase hex characters.
@@ -905,14 +883,14 @@ public protocol NodeProtocol: AnyObject, Sendable {
     func nodeKey() throws  -> String
     
     /**
-     * Write one record. Returns its revision.
+     * Write one record: applied at once, or pending where this node may only propose.
      *
      * # Errors
      *
      * The schema was not declared for this database, the file's content hash
      * is not the key, or the write was refused.
      */
-    func putRecord(write: RecordWrite) throws  -> String
+    func putRecord(write: RecordWrite) throws  -> WriteResult
     
     /**
      * Thumbnail bytes, or none when the record has no inline file.
@@ -951,6 +929,40 @@ public protocol NodeProtocol: AnyObject, Sendable {
      * The node is closed.
      */
     func spoolPending() throws  -> Bool
+    
+    /**
+     * What became of a write that returned `Pending`. The owner's decision arrives with a
+     * sync; this reads this device only.
+     *
+     * # Errors
+     *
+     * There is no such database, `mutation_id` is not an id, or the read failed.
+     */
+    func writeStatus(database: String, mutationId: String) throws  -> WriteState
+    
+    /**
+     * Up to 500 records of `database` that changed after `after`, by a sync or by this app. The
+     * first time, pass 0. It reads this device only.
+     *
+     * # Errors
+     *
+     * There is no such open database, or the read was refused.
+     */
+    func changes(database: String, after: UInt64) throws  -> ChangesPage
+    
+    /**
+     * Send what this node wrote, and read what others wrote, in every database that syncs.
+     *
+     * Every database gets one turn, and one that finds more goes on for up to `budget_ms`. A
+     * turn that has started is finished, so the call can end later than that. One database that
+     * cannot sync does not stop the others. A call made while another runs returns its report.
+     *
+     * # Errors
+     *
+     * The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+     * Being offline is not an error.
+     */
+    func sync(budgetMs: UInt64) throws  -> SyncReport
     
 }
 /**
@@ -1168,40 +1180,6 @@ open func put(namespace: String, key: String, body: String)throws   {try rustCal
         FfiConverterString.lower(namespace),
         FfiConverterString.lower(key),
         FfiConverterString.lower(body),uniffiCallStatus
-    )
-}
-}
-    
-    /**
-     * One sync turn that skips the databases the relay reports unchanged, and returns the ids of
-     * the databases whose turn ran: the ones whose records may have changed. A relay that does
-     * not serve `log.changed` runs and returns every database.
-     *
-     * # Errors
-     *
-     * The node is closed, or catch-up could not reopen the store.
-     */
-open func syncChanged()throws  -> [String]  {
-    return try  FfiConverterSequenceString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lastdb_ffi_fn_method_node_sync_changed(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * One sync turn. An embedded build that fell behind catches up in this
-     * process before returning.
-     *
-     * # Errors
-     *
-     * The node is closed, or catch-up could not reopen the store.
-     */
-open func syncTick()throws   {try rustCallWithError(FfiConverterTypeFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lastdb_ffi_fn_method_node_sync_tick(
-            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -1555,16 +1533,15 @@ open func createDatabase(name: String, setup: Data)throws  -> DatabaseInfo  {
 }
     
     /**
-     * Delete the live record at this key (the owner's delete). Returns false
-     * when the key holds no live record.
+     * Delete the live record at this key: at once, or pending where this node may only propose.
      *
      * # Errors
      *
      * The schema is outside the setup, the record changed during the delete,
      * or the write was refused.
      */
-open func deleteRecord(database: String, schema: String, hash: String, range: String?)throws  -> Bool  {
-    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+open func deleteRecord(database: String, schema: String, hash: String, range: String?)throws  -> DeleteResult  {
+    return try  FfiConverterTypeDeleteResult_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in
     uniffi_lastdb_ffi_fn_method_node_delete_record(
             self.uniffiCloneHandle(),
@@ -1663,15 +1640,15 @@ open func nodeKey()throws  -> String  {
 }
     
     /**
-     * Write one record. Returns its revision.
+     * Write one record: applied at once, or pending where this node may only propose.
      *
      * # Errors
      *
      * The schema was not declared for this database, the file's content hash
      * is not the key, or the write was refused.
      */
-open func putRecord(write: RecordWrite)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+open func putRecord(write: RecordWrite)throws  -> WriteResult  {
+    return try  FfiConverterTypeWriteResult_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in
     uniffi_lastdb_ffi_fn_method_node_put_record(
             self.uniffiCloneHandle(),
@@ -1750,6 +1727,66 @@ open func spoolPending()throws  -> Bool  {
         uniffiCallStatus in
     uniffi_lastdb_ffi_fn_method_node_spool_pending(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * What became of a write that returned `Pending`. The owner's decision arrives with a
+     * sync; this reads this device only.
+     *
+     * # Errors
+     *
+     * There is no such database, `mutation_id` is not an id, or the read failed.
+     */
+open func writeStatus(database: String, mutationId: String)throws  -> WriteState  {
+    return try  FfiConverterTypeWriteState_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_method_node_write_status(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(database),
+        FfiConverterString.lower(mutationId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Up to 500 records of `database` that changed after `after`, by a sync or by this app. The
+     * first time, pass 0. It reads this device only.
+     *
+     * # Errors
+     *
+     * There is no such open database, or the read was refused.
+     */
+open func changes(database: String, after: UInt64)throws  -> ChangesPage  {
+    return try  FfiConverterTypeChangesPage_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_method_node_changes(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(database),
+        FfiConverterUInt64.lower(after),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Send what this node wrote, and read what others wrote, in every database that syncs.
+     *
+     * Every database gets one turn, and one that finds more goes on for up to `budget_ms`. A
+     * turn that has started is finished, so the call can end later than that. One database that
+     * cannot sync does not stop the others. A call made while another runs returns its report.
+     *
+     * # Errors
+     *
+     * The node is closed, has no cloud connection, or a catch-up could not reopen the store.
+     * Being offline is not an error.
+     */
+open func sync(budgetMs: UInt64)throws  -> SyncReport  {
+    return try  FfiConverterTypeSyncReport_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lastdb_ffi_fn_method_node_sync(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(budgetMs),uniffiCallStatus
     )
 })
 }
@@ -1864,6 +1901,168 @@ public func FfiConverterTypeAttachedBytes_lift(_ buf: RustBuffer) throws -> Atta
 
 
 /**
+ * One changed record.
+ */
+public struct ChangedRecord: Equatable, Hashable {
+    public var seq: UInt64
+    public var schema: String
+    public var hash: String?
+    public var range: String?
+    public var deleted: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(seq: UInt64, schema: String, hash: String?, range: String?, deleted: Bool) {
+        self.seq = seq
+        self.schema = schema
+        self.hash = hash
+        self.range = range
+        self.deleted = deleted
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChangedRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangedRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangedRecord {
+        return
+            try ChangedRecord(
+                seq: FfiConverterUInt64.read(from: &buf), 
+                schema: FfiConverterString.read(from: &buf), 
+                hash: FfiConverterOptionString.read(from: &buf), 
+                range: FfiConverterOptionString.read(from: &buf), 
+                deleted: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChangedRecord, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.seq, into: &buf)
+        FfiConverterString.write(value.schema, into: &buf)
+        FfiConverterOptionString.write(value.hash, into: &buf)
+        FfiConverterOptionString.write(value.range, into: &buf)
+        FfiConverterBool.write(value.deleted, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangedRecord_lift(_ buf: RustBuffer) throws -> ChangedRecord {
+    return try FfiConverterTypeChangedRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChangedRecord_lower(_ value: ChangedRecord) -> RustBuffer {
+    return FfiConverterTypeChangedRecord.lower(value)
+}
+
+
+/**
+ * One page of the changed records of a database.
+ */
+public struct ChangesPage: Equatable, Hashable {
+    /**
+     * When this differs from the id the app saved, read everything again.
+     */
+    public var id: String
+    /**
+     * The newest number in the list. While `through` is below it, ask again.
+     */
+    public var head: UInt64
+    /**
+     * Save this, and pass it as `after` the next time.
+     */
+    public var through: UInt64
+    /**
+     * The list no longer goes back to `after`: read everything again, then go on from `head`.
+     */
+    public var gap: Bool
+    public var changes: [ChangedRecord]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * When this differs from the id the app saved, read everything again.
+         */id: String, 
+        /**
+         * The newest number in the list. While `through` is below it, ask again.
+         */head: UInt64, 
+        /**
+         * Save this, and pass it as `after` the next time.
+         */through: UInt64, 
+        /**
+         * The list no longer goes back to `after`: read everything again, then go on from `head`.
+         */gap: Bool, changes: [ChangedRecord]) {
+        self.id = id
+        self.head = head
+        self.through = through
+        self.gap = gap
+        self.changes = changes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChangesPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangesPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangesPage {
+        return
+            try ChangesPage(
+                id: FfiConverterString.read(from: &buf), 
+                head: FfiConverterUInt64.read(from: &buf), 
+                through: FfiConverterUInt64.read(from: &buf), 
+                gap: FfiConverterBool.read(from: &buf), 
+                changes: FfiConverterSequenceTypeChangedRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChangesPage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterUInt64.write(value.head, into: &buf)
+        FfiConverterUInt64.write(value.through, into: &buf)
+        FfiConverterBool.write(value.gap, into: &buf)
+        FfiConverterSequenceTypeChangedRecord.write(value.changes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesPage_lift(_ buf: RustBuffer) throws -> ChangesPage {
+    return try FfiConverterTypeChangesPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChangesPage_lower(_ value: ChangesPage) -> RustBuffer {
+    return FfiConverterTypeChangesPage.lower(value)
+}
+
+
+/**
  * One database in the registry.
  */
 public struct DatabaseInfo: Equatable, Hashable {
@@ -1917,6 +2116,93 @@ public func FfiConverterTypeDatabaseInfo_lift(_ buf: RustBuffer) throws -> Datab
 #endif
 @Sendable public func FfiConverterTypeDatabaseInfo_lower(_ value: DatabaseInfo) -> RustBuffer {
     return FfiConverterTypeDatabaseInfo.lower(value)
+}
+
+
+/**
+ * The sync of one database.
+ */
+public struct DatabaseSync: Equatable, Hashable {
+    public var id: String
+    public var outcome: SyncOutcome
+    /**
+     * Why the outcome is not `Ok`, for a log. Decide by `outcome`, not by this text.
+     */
+    public var reason: String?
+    /**
+     * Entries of this device that the cloud has not confirmed.
+     */
+    public var unsent: UInt64
+    /**
+     * The time ran out before the work did. Sync again.
+     */
+    public var more: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, outcome: SyncOutcome, 
+        /**
+         * Why the outcome is not `Ok`, for a log. Decide by `outcome`, not by this text.
+         */reason: String?, 
+        /**
+         * Entries of this device that the cloud has not confirmed.
+         */unsent: UInt64, 
+        /**
+         * The time ran out before the work did. Sync again.
+         */more: Bool) {
+        self.id = id
+        self.outcome = outcome
+        self.reason = reason
+        self.unsent = unsent
+        self.more = more
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DatabaseSync: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDatabaseSync: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DatabaseSync {
+        return
+            try DatabaseSync(
+                id: FfiConverterString.read(from: &buf), 
+                outcome: FfiConverterTypeSyncOutcome.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                unsent: FfiConverterUInt64.read(from: &buf), 
+                more: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DatabaseSync, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterTypeSyncOutcome.write(value.outcome, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterUInt64.write(value.unsent, into: &buf)
+        FfiConverterBool.write(value.more, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDatabaseSync_lift(_ buf: RustBuffer) throws -> DatabaseSync {
+    return try FfiConverterTypeDatabaseSync.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDatabaseSync_lower(_ value: DatabaseSync) -> RustBuffer {
+    return FfiConverterTypeDatabaseSync.lower(value)
 }
 
 
@@ -2739,6 +3025,154 @@ public func FfiConverterTypeStoredRecord_lift(_ buf: RustBuffer) throws -> Store
 }
 
 
+/**
+ * One sync of the node.
+ */
+public struct SyncReport: Equatable, Hashable {
+    public var databases: [DatabaseSync]
+    /**
+     * When another sync is worth its cost. A hint the app may ignore.
+     */
+    public var nextInMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(databases: [DatabaseSync], 
+        /**
+         * When another sync is worth its cost. A hint the app may ignore.
+         */nextInMs: UInt64) {
+        self.databases = databases
+        self.nextInMs = nextInMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SyncReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSyncReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SyncReport {
+        return
+            try SyncReport(
+                databases: FfiConverterSequenceTypeDatabaseSync.read(from: &buf), 
+                nextInMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SyncReport, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeDatabaseSync.write(value.databases, into: &buf)
+        FfiConverterUInt64.write(value.nextInMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSyncReport_lift(_ buf: RustBuffer) throws -> SyncReport {
+    return try FfiConverterTypeSyncReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSyncReport_lower(_ value: SyncReport) -> RustBuffer {
+    return FfiConverterTypeSyncReport.lower(value)
+}
+
+
+/**
+ * What became of a delete.
+ */
+
+public enum DeleteResult: Equatable, Hashable {
+    
+    /**
+     * The key held no live record.
+     */
+    case notFound
+    case deleted
+    /**
+     * As `WriteResult::Pending`.
+     */
+    case pending(mutationId: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeleteResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeleteResult: FfiConverterRustBuffer {
+    typealias SwiftType = DeleteResult
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeleteResult {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notFound
+        
+        case 2: return .deleted
+        
+        case 3: return .pending(mutationId: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DeleteResult, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notFound:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .deleted:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .pending(mutationId):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(mutationId, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeleteResult_lift(_ buf: RustBuffer) throws -> DeleteResult {
+    return try FfiConverterTypeDeleteResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDeleteResult_lower(_ value: DeleteResult) -> RustBuffer {
+    return FfiConverterTypeDeleteResult.lower(value)
+}
+
+
+
 public 
 enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -2812,6 +3246,295 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
 @Sendable public func FfiConverterTypeFfiError_lower(_ value: FfiError) -> RustBuffer {
     return FfiConverterTypeFfiError.lower(value)
 }
+
+
+/**
+ * How the sync of one database ended.
+ */
+
+public enum SyncOutcome: Equatable, Hashable {
+    
+    case ok
+    /**
+     * The cloud could not be reached. What this device wrote stays here and goes out later.
+     */
+    case offline
+    /**
+     * This node may not read or write the database now.
+     */
+    case noAccess
+    /**
+     * The account that owns the database has to pay first.
+     */
+    case paymentRequired
+    /**
+     * The database needs a new share link from its owner.
+     */
+    case linkOutdated
+    /**
+     * Anything else. `reason` says what.
+     */
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SyncOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSyncOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = SyncOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SyncOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ok
+        
+        case 2: return .offline
+        
+        case 3: return .noAccess
+        
+        case 4: return .paymentRequired
+        
+        case 5: return .linkOutdated
+        
+        case 6: return .failed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SyncOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ok:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .offline:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .noAccess:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .paymentRequired:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .linkOutdated:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSyncOutcome_lift(_ buf: RustBuffer) throws -> SyncOutcome {
+    return try FfiConverterTypeSyncOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSyncOutcome_lower(_ value: SyncOutcome) -> RustBuffer {
+    return FfiConverterTypeSyncOutcome.lower(value)
+}
+
+
+
+/**
+ * What became of a write.
+ */
+
+public enum WriteResult: Equatable, Hashable {
+    
+    /**
+     * The record is stored on this device, at this revision.
+     */
+    case applied(revision: String
+    )
+    /**
+     * This node may only propose changes to the database, and the owner decides. The record
+     * does not change until then. `write_status` says how it ended.
+     */
+    case pending(mutationId: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WriteResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWriteResult: FfiConverterRustBuffer {
+    typealias SwiftType = WriteResult
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WriteResult {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .applied(revision: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .pending(mutationId: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WriteResult, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .applied(revision):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(revision, into: &buf)
+            
+        
+        case let .pending(mutationId):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(mutationId, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWriteResult_lift(_ buf: RustBuffer) throws -> WriteResult {
+    return try FfiConverterTypeWriteResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWriteResult_lower(_ value: WriteResult) -> RustBuffer {
+    return FfiConverterTypeWriteResult.lower(value)
+}
+
+
+
+/**
+ * What became of a write that waited for the owner.
+ */
+
+public enum WriteState: Equatable, Hashable {
+    
+    /**
+     * Not decided, or the decision has not arrived.
+     */
+    case pending
+    /**
+     * The owner took it. Final.
+     */
+    case published
+    /**
+     * The owner did not take it. Final.
+     */
+    case notAccepted
+    /**
+     * This node proposed nothing under that id.
+     */
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WriteState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWriteState: FfiConverterRustBuffer {
+    typealias SwiftType = WriteState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WriteState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .pending
+        
+        case 2: return .published
+        
+        case 3: return .notAccepted
+        
+        case 4: return .unknown
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WriteState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .pending:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .published:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .notAccepted:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .unknown:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWriteState_lift(_ buf: RustBuffer) throws -> WriteState {
+    return try FfiConverterTypeWriteState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWriteState_lower(_ value: WriteState) -> RustBuffer {
+    return FfiConverterTypeWriteState.lower(value)
+}
+
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -2985,6 +3708,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChangedRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [ChangedRecord]
+
+    public static func write(_ value: [ChangedRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChangedRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChangedRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChangedRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChangedRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeDatabaseInfo: FfiConverterRustBuffer {
     typealias SwiftType = [DatabaseInfo]
 
@@ -3002,6 +3750,31 @@ fileprivate struct FfiConverterSequenceTypeDatabaseInfo: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDatabaseInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDatabaseSync: FfiConverterRustBuffer {
+    typealias SwiftType = [DatabaseSync]
+
+    public static func write(_ value: [DatabaseSync], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDatabaseSync.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DatabaseSync] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DatabaseSync]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDatabaseSync.read(from: &buf))
         }
         return seq
     }
@@ -3240,12 +4013,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_method_node_put() != 38734) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_method_node_sync_changed() != 28395) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lastdb_ffi_checksum_method_node_sync_tick() != 14146) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lastdb_ffi_checksum_method_node_accept_link() != 28908) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3303,7 +4070,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_method_node_create_database() != 53500) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_method_node_delete_record() != 47959) {
+    if (uniffi_lastdb_ffi_checksum_method_node_delete_record() != 55189) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_method_node_device_id() != 64961) {
@@ -3321,7 +4088,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lastdb_ffi_checksum_method_node_node_key() != 42574) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lastdb_ffi_checksum_method_node_put_record() != 29293) {
+    if (uniffi_lastdb_ffi_checksum_method_node_put_record() != 52791) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_method_node_read_inline() != 4054) {
@@ -3334,6 +4101,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_method_node_spool_pending() != 34671) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_method_node_write_status() != 64594) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_method_node_changes() != 17287) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lastdb_ffi_checksum_method_node_sync() != 63658) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lastdb_ffi_checksum_constructor_node_open() != 63768) {

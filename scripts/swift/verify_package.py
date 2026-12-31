@@ -46,7 +46,11 @@ struct Consumer {
                 hash: "album"
             )
         }
-        _ = try await db.syncChanged()
+        let report: SyncReport = try await db.sync(budget: .seconds(1))
+        for database in report.databases where database.outcome == .ok {
+            let page: ChangesPage = try await db.changes(database: database.id)
+            print(database.unsent, page.through)
+        }
         try await db.close()
 
         let pairing = try LastDBPairing(Configuration(dataDirectory: directory))

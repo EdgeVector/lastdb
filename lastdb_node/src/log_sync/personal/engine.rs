@@ -95,6 +95,7 @@ pub(super) async fn turn_of(
     let (shared, has_active_submitters, has_pending_proposals) = share_activity(&ctx).await?;
     Ok(TurnOutcome {
         received: applied.entries > 0,
+        more: false,
         renewal_at_ms: moderated.renewal_at_ms,
         inbox_due_at_ms: moderated.inbox_due_at_ms,
         shared,
