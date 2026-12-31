@@ -11,8 +11,7 @@ pub(crate) mod types;
 use tracker::TrackerState;
 use types::{cloud_sync_status, CloudSyncFacts};
 pub(crate) use types::{
-    empty_snapshot, BlockedUploadStatus, CatchUpStatus, CloudSyncStatus, CloudUsage, SnapshotState,
-    SnapshotStatus, SweepStatus,
+    empty_snapshot, BlockedUploadStatus, CloudSyncStatus, CloudUsage, SnapshotState, SnapshotStatus,
 };
 
 use std::collections::BTreeMap;
@@ -239,9 +238,7 @@ impl CloudSyncTracker {
                 .free_until_ms
                 .filter(|_| sync_enabled && !guard.payment_hold),
             billing_unavailable: sync_enabled && guard.unavailable(),
-            last_error: guard
-                .effective_last_error()
-                .or_else(|| guard.move_waiting.clone()),
+            last_error: guard.effective_last_error(),
             databases,
             snapshot: default.snapshot,
             sweep: default.sweep,

@@ -66,7 +66,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 use crate::host::{lock_home, HomeLock, Host};
-use crate::worker::run_on_worker;
+use crate::worker::{run_on_worker, runtime};
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -300,4 +300,12 @@ pub(super) fn boot(
         }
         .map(Arc::new)
     })
+}
+
+fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<String>, String> {
+    match relay_url {
+        None => Ok(None),
+        Some(raw) if raw.is_empty() => Ok(None),
+        Some(raw) => crate::cloud::validate_relay_url(&raw).map(Some),
+    }
 }

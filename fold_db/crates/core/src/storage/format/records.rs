@@ -130,15 +130,6 @@ impl RecordFormat {
         seal_row(&self.content_key, plain)
     }
 
-    /// Load sealed CAS chunk rows for a chunked record file, in index order.
-    pub(crate) async fn read_chunked_rows(
-        &self,
-        base: &str,
-        map: &lastdb_model::record_value::FileChunks,
-    ) -> Result<Option<Vec<Vec<u8>>>, FoldDbError> {
-        owned_chunks::read_chunked_rows(&self.cas(), base, map).await
-    }
-
     /// Install already-sealed native chunk rows for a well-formed chunk map.
     pub(crate) fn install_chunked_rows(
         &self,

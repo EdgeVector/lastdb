@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use super::Node;
+use super::{normalize_relay_url, Node};
 use crate::host::lock_home;
 use crate::log_sync::direct_r2::{
     auto, mark_restored_home, prepare_embedded, require_environment, restore_dev_owner_from,
@@ -238,12 +238,4 @@ fn account_from_seed(seed: &Zeroizing<[u8; 32]>) -> Result<AccountId, String> {
         .map_err(|error| format!("identity key is not a valid Ed25519 seed: {error}"))?;
     let hash = crate::profile::user_hash_from_pubkey(&pair.public_key_base64())?;
     AccountId::try_from(hash).map_err(|_| "invalid node account".into())
-}
-
-fn normalize_relay_url(relay_url: Option<String>) -> Result<Option<String>, String> {
-    match relay_url {
-        None => Ok(None),
-        Some(raw) if raw.is_empty() => Ok(None),
-        Some(raw) => crate::cloud::validate_relay_url(&raw).map(Some),
-    }
 }

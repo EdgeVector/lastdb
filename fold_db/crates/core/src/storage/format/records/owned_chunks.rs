@@ -17,23 +17,6 @@ fn inv(detail: impl Into<String>) -> FoldDbError {
     ))
 }
 
-/// Load sealed CAS chunk rows for a chunked record file, in index order.
-pub(super) async fn read_chunked_rows(
-    cas: &PackKvStore,
-    base: &str,
-    map: &FileChunks,
-) -> Result<Option<Vec<Vec<u8>>>, FoldDbError> {
-    let mut rows = Vec::with_capacity(map.chunks.len());
-    for index in 0..map.chunks.len() {
-        let path = file_chunks::chunk_path(base, index as u32);
-        let Some(row) = cas.get(path.as_bytes()).await? else {
-            return Ok(None);
-        };
-        rows.push(row);
-    }
-    Ok(Some(rows))
-}
-
 /// Verify sealed rows and raise `min_reader` for chunked files.
 pub(super) fn install_chunked_rows(
     format: &RecordFormat,
