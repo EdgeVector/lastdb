@@ -20,7 +20,7 @@ use super::disk::{Database, Lease};
 use super::{access, publish, Access};
 use crate::auth::Caller;
 use crate::error::{ApiError, ApiResult};
-use crate::handlers::AppState;
+use crate::handlers::{parse_body, AppState};
 use crate::presign;
 use crate::store::now_ms;
 
@@ -39,12 +39,12 @@ pub(super) async fn put(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Response> {
-    if let Ok(event) = serde_json::from_slice::<Announcement>(&body) {
+    if let Ok(event) = parse_body::<Announcement>(&body) {
         let _turn = state.cloud_log.lock.lock().await;
         let receipt = publish::inventory(&state, &caller, &event).await?;
         return Ok(Json(CloudLogAnswer::Committed { receipt }).into_response());
     }
-    if let Ok(put) = serde_json::from_slice::<CloudLogPut>(&body) {
+    if let Ok(put) = parse_body::<CloudLogPut>(&body) {
         let _turn = state.cloud_log.lock.lock().await;
         let answer = object(&state, &caller, &headers, put).await?;
         return Ok(Json(answer).into_response());
