@@ -32,9 +32,9 @@ fn named(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<Option<Envir
 
 /// Restore every database this owner made into a new home from the recovery phrase. `source` is
 /// the home named by `--data-dir`, if any. It only names the environment and the account.
-pub(in super::super) fn run(source: Option<&Path>, args: BackupRestoreArgs) -> Result<(), String> {
+pub(in super::super) fn run(source: Option<&Path>, args: &BackupRestoreArgs) -> Result<(), String> {
     let destination = lastdb_node::profile::paths::expand_tilde_path(&args.into)?;
-    if let Some(environment) = named(source, &args)? {
+    if let Some(environment) = named(source, args)? {
         if !set_home_environment(environment) {
             return Err("the restore conflicts with the selected environment".into());
         }
