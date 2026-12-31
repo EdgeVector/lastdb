@@ -109,7 +109,9 @@ def new_chunks(relay: Relay, before, sizes: list[int]) -> dict[str, int]:
 
 
 def publish(device: Device):
-    wait(f"{device.name} to upload", device.synced_up, seconds=600)
+    # B writes no record of its own here, so it has no upload to wait for.
+    if device.name == "A":
+        wait("A to upload", device.synced_up, seconds=600)
     report = device.snapshot_now()
     require(report.get("seq", 0) > 0, f"{device.name} snapshot did not report a seq: {report}")
     return report
