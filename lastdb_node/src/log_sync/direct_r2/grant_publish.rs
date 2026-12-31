@@ -12,6 +12,7 @@ use mutation_log::{GrantBody, Grantee, Role};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::auto::absent;
 use super::outbox::{persist_new, sync_parent};
 use super::{paths, DirectWriter};
 use crate::host::Host;
@@ -219,6 +220,16 @@ fn seal_grant(
         sign_metadata(&path, signer, &proof).map_err(|_| "cannot sign direct R2 grant evidence")?;
     seal_object(&path, key, &signed, rand::random())
         .map_err(|_| "cannot seal direct R2 grant evidence".into())
+}
+
+/// True once the relay holds the first snapshot of `database_id` and has confirmed the grant.
+///
+/// The spool confirms the writes of a new database when its first snapshot is cut, which is
+/// before the relay holds any of them.
+pub(in crate::log_sync) fn on_relay(host: &Host, database_id: &str, grant_id: &str) -> bool {
+    let personal = host.owned.default_id();
+    let journal = journal_dir(&host.home, database_id, personal).join(format!("{grant_id}.json"));
+    !absent(&paths::ready(&host.home, database_id, personal)) && absent(&journal)
 }
 
 fn journal_dir(home: &Path, database_id: &str, personal: &str) -> PathBuf {

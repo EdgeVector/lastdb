@@ -1,4 +1,4 @@
-//! Exact publication state of a grant this device authored, from durable local acknowledgements.
+//! Exact publication state of a grant this device authored, from what it keeps of the relay's answers.
 
 use lastdb_api::{DatabasesGrantReply, GrantPublicationState};
 use mutation_log::EntryId;
@@ -42,13 +42,15 @@ pub(crate) async fn status(
             .await
             .map_err(|_| ChainError::Unconfirmed)?
             .map_err(|_| ChainError::Unconfirmed)?;
-    let published = checkpoint.map_or_else(
+    let confirmed = checkpoint.map_or_else(
         || {
             let st = target.store.db_ops().native_runtime().accepted_status();
             !st.gap && !st.snapshot_required && st.acked >= seq
         },
         |position| position.seq == position.spool_through && position.seq >= seq,
     );
+    let published =
+        confirmed && super::direct_r2::grant_publish::on_relay(host, &id, &hash.to_hex());
     if !published {
         // Polling publication must preserve the relay's retry backoff.
         super::wake::wake_loop(&id);

@@ -1922,7 +1922,8 @@ from the grant acknowledgement and returns `entry_id`, `seq`, and
 `status: "pending" | "published"` beside that grant's original role and deadline
 fields. Ordinary grant acknowledgements omit `status`. It point-reads that exact grant's durable
 metadata, verifies this node/device/sequence, and checks the identity-bound
-durable relay upload checkpoint. It makes no cloud request. Unknown hashes,
+durable relay upload checkpoint. The grant stays `pending` until the relay holds the first
+snapshot of the database and has confirmed the grant. It makes no cloud request. Unknown hashes,
 another device's grant, and mismatched sequences are refused with 404.
 
 A published grant reply includes `status`, alongside the original grant fields.
