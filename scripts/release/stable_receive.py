@@ -12,7 +12,7 @@ from git_refs import SHA, checked, read_ref
 from nightly_package import MAX_FILE, TARGETS, digest, document, validate_bundle
 from nightly_plan import REPOSITORY, _capture
 from stable_candidate import EXTRA_FILES, WAIT_SECONDS, asset_names, candidate_tag
-from stable_plan import TAP, TARGET, load
+from stable_plan import TAP, TARGET, load, plan_build_targets
 from stable_publish import formula_text, merged_promotion, release, smoke, tap_pr
 from stable_notes import notes_for, put_in_body
 from stable_qualification import qualify
@@ -48,6 +48,13 @@ def context(args):
     return plan, commit
 
 
+def required_native_jobs(plan):
+    """Prerequisite jobs for the plan's frozen targets; Linux only when the plan built it."""
+    required = {"plan", "source-gates", "Packaged SDKs on the candidate node", "smoke", "attest"}
+    required.update(f"build ({target})" for target in plan_build_targets(plan))
+    return required
+
+
 def native_run(plan):
     run_id = plan["run_url"].rsplit("/", 1)[1]
     run = api(f"repos/{REPOSITORY}/actions/runs/{run_id}")
@@ -56,9 +63,7 @@ def native_run(plan):
             or run.get("head_repository", {}).get("full_name") != REPOSITORY
             or run.get("event") not in ("push", "workflow_dispatch", "schedule")):
         raise ValueError("The native run is not the accepted stable publication context")
-    required = {"plan", "source-gates", "build (aarch64-apple-darwin)",
-                "build (x86_64-unknown-linux-gnu)", "build (aarch64-unknown-linux-gnu)",
-                "Packaged SDKs on the candidate node", "smoke", "attest"}
+    required = required_native_jobs(plan)
     final_jobs = {"publish", "Notify on failure",
                   "Notify on failure / Open, update, or close the workflow issue"}
     jobs = api(f"repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")

@@ -85,11 +85,12 @@ def _check_log_sync_proofs_scope(repo: Path) -> list[str]:
     ]
 
 
-def _native_run_required_jobs(repo: Path) -> set[str]:
+def _required_native_jobs_base(repo: Path) -> set[str]:
+    """Static prerequisite names from required_native_jobs (build jobs are plan-conditional)."""
     script = repo / STABLE_RECEIVE
     tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
     for node in tree.body:
-        if not isinstance(node, ast.FunctionDef) or node.name != "native_run":
+        if not isinstance(node, ast.FunctionDef) or node.name != "required_native_jobs":
             continue
         for child in node.body:
             if not isinstance(child, ast.Assign):
@@ -99,7 +100,7 @@ def _native_run_required_jobs(repo: Path) -> set[str]:
                     value = ast.literal_eval(child.value)
                     if isinstance(value, (set, frozenset)):
                         return {str(item) for item in value}
-    raise RuntimeError(f"native_run required set not found in {script}")
+    raise RuntimeError(f"required_native_jobs base set not found in {script}")
 
 
 def _flush_stable_job(
@@ -152,20 +153,62 @@ def _stable_release_job_names(repo: Path) -> set[str]:
     return names
 
 
+def _stable_release_matrix_targets(repo: Path) -> list[str]:
+    path = repo / STABLE_RELEASE
+    targets: list[str] = []
+    in_jobs = False
+    in_build = False
+    in_steps = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("jobs:"):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        job = JOB_ID_RE.match(line)
+        if job:
+            in_build = job.group(1) == "build"
+            in_steps = False
+            continue
+        if not in_build or in_steps:
+            continue
+        if JOB_STEPS_RE.match(line):
+            in_steps = True
+            continue
+        target = MATRIX_TARGET_RE.match(line)
+        if target:
+            targets.append(target.group(1))
+    return targets
+
+
 def _check_stable_receive_jobs(repo: Path) -> list[str]:
     if not (repo / STABLE_RECEIVE).is_file():
         return [f"{STABLE_RECEIVE} is missing"]
     if not (repo / STABLE_RELEASE).is_file():
         return [f"{STABLE_RELEASE} is missing"]
-    required = _native_run_required_jobs(repo)
+    errors: list[str] = []
+    required = _required_native_jobs_base(repo)
     present = _stable_release_job_names(repo)
     missing = sorted(required - present)
     if missing:
-        return [
-            f"{STABLE_RECEIVE}: native_run requires job name {name!r} missing from {STABLE_RELEASE}"
+        errors.extend(
+            f"{STABLE_RECEIVE}: required_native_jobs requires job name {name!r} missing from {STABLE_RELEASE}"
             for name in missing
-        ]
-    return []
+        )
+    receive = (repo / STABLE_RECEIVE).read_text(encoding="utf-8")
+    if "plan_build_targets" not in receive or 'f"build ({target})"' not in receive:
+        errors.append(
+            f"{STABLE_RECEIVE}: required_native_jobs must derive build jobs from plan_build_targets"
+        )
+    if "required_native_jobs(plan)" not in receive:
+        errors.append(f"{STABLE_RECEIVE}: native_run must call required_native_jobs(plan)")
+    for target in _stable_release_matrix_targets(repo):
+        name = f"build ({target})"
+        if name not in present:
+            errors.append(f"{STABLE_RELEASE}: matrix target {target!r} has no build job name")
+    return errors
 
 
 def _scan_workflow_file(
@@ -276,7 +319,7 @@ def check_workflows(repo: Path) -> bool:
     print(
         f"OK: {len(files)} workflow(s) SHA-pinned, no ${{{{ }}}} in run:, setup-rust before rust-cache, "
         "notify callers registered, log-sync-proofs scope covers all workspace crates, "
-        "and stable_receive native_run job names match stable-release.yml"
+        "and stable_receive required jobs match stable-release.yml with plan-conditional builds"
     )
     return True
 
