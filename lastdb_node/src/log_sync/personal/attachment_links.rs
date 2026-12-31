@@ -160,7 +160,6 @@ pub(super) async fn complete(
     local: Vec<Row>,
     previous: Vec<Row>,
     inventory: crate::log_sync::blob_transfer::FileInventory,
-    head: Option<&mutation_log::SnapshotBody>,
 ) -> Result<Vec<Row>, String> {
     let home = ctx.host.home.clone();
     let db = ctx.database_id.clone();
@@ -244,7 +243,7 @@ pub(super) async fn complete(
     })
     .await
     .map_err(|_| "attachment lookup stopped".to_owned())??;
-    super::attachment_repair::finish(ctx, client, rows, missing, inventory, head).await
+    super::attachment_repair::finish(ctx, client, rows, missing, inventory).await
 }
 
 /// Bind the authenticated file to the exact write before advancing replay.

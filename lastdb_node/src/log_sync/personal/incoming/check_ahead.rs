@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use futures::future::join_all;
-use futures::{FutureExt, StreamExt};
-use mutation_log::{SignedEntry, StreamKind};
+use futures::FutureExt;
+use mutation_log::{SealOpener, SignedEntry, StreamKind};
 use tokio::sync::Semaphore;
 
 use super::super::body::{self, Change, RecordFile};

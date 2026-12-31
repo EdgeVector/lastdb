@@ -3,18 +3,15 @@
 //! replaced by a fresh one, and SHA-256 verification of the whole blob.
 
 use os_compat::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use relay_protocol::{AttachmentGet, BlobGetRequest};
 use relay_transfer::{Blob, DownloadAttempt, DownloadFailed};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 
 use super::url_guard;
-use crate::log_sync::relay::{CallError, LogReadError, RelayClient};
+use crate::log_sync::relay::{CallError, RelayClient};
 use crate::profile::private_fs as disk;
 
 /// A blob fetch that failed: a relay refusal, or a later transfer or local error.
@@ -71,9 +68,6 @@ impl From<BlobFetchError> for CallError {
         }
     }
 }
-
-/// The log segments that download at once, for every read of the process together.
-static SEGMENT_SLOTS: Semaphore = Semaphore::const_new(relay_transfer::SMALL_DOWNLOADS);
 
 /// Log a connection of a download that another one follows: a failed try, or a slow connection
 /// that was replaced.
@@ -254,47 +248,6 @@ impl RelayClient {
             )));
         }
         Ok((meta.url, headers))
-    }
-
-    /// The bytes of the blob at a presigned URL that a `log.read` named (a log segment), checked
-    /// against `size` and `sha256`. A segment holds one sent batch, so it is read into memory.
-    ///
-    /// The download is a task of its own: it goes on while the caller applies other entries, and
-    /// a slot is never held by a download that nobody moves on. It ends when the caller drops it.
-    pub(in crate::log_sync) async fn fetch_bytes(
-        &self,
-        url: &str,
-        headers: &BTreeMap<String, String>,
-        blob_id: &str,
-        size: u64,
-    ) -> Result<Vec<u8>, LogReadError> {
-        url_guard::validate_presigned_url(&self.base, url)?;
-        let headers = url_guard::presigned_headers(headers, false)?;
-        let (client, url, sha256) = (self.segments.clone(), url.to_owned(), blob_id.to_owned());
-        let mut download = JoinSet::new();
-        download.spawn(async move {
-            // The semaphore is never closed.
-            let _slot = SEGMENT_SLOTS.acquire().await;
-            let blob = Blob {
-                url: &url,
-                headers: &headers,
-                sha256: &sha256,
-                size,
-                label: "log segment download",
-            };
-            relay_transfer::get_presigned_bytes(&client, &blob, &warn_again).await
-        });
-        let Some(Ok(done)) = download.join_next().await else {
-            return Err("the log segment download stopped".to_owned().into());
-        };
-        done.map(|(bytes, _)| bytes)
-            .map_err(|failed| match failed.status {
-                Some(reqwest::StatusCode::NOT_FOUND) => LogReadError::Missing {
-                    through: None,
-                    message: failed.message,
-                },
-                _ => failed.message.into(),
-            })
     }
 
     /// The whole blob in memory, at most `relay_transfer::MAX_MEMORY_BLOB_BYTES`. The downloader

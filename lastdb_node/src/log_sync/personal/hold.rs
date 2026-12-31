@@ -20,7 +20,7 @@
 
 use fold_db::crypto::unified;
 use fold_db::fold_db_core::mutation_manager::{LogRow, SIGNED_FRAME_PAGE};
-use mutation_log::{SignedEntry, StreamKind};
+use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::database::held_creation;
 use super::{body, outgoing, Ctx, SyncDatabase};

@@ -1,6 +1,6 @@
 //! Atomic in-transaction commit for planned remote schema puts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fold_db::fold_db_core::mutation_manager::{ReplayStamp, SchemaReplayFieldWinners};
 use fold_db::schema::types::{Schema, SchemaError};

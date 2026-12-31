@@ -3,16 +3,14 @@
 //! The snapshot publisher checks the relay inventory before accepting either.
 
 mod positions;
-pub(super) use positions::{
-    by_position, confirmed_upload, keep_position, keep_recovered, keep_seed, recovered, seed_for,
-};
+pub(super) use positions::{by_position, keep_position, keep_seed, recovered, seed_for};
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use fold_db::crypto::unified::{derive, open, seal};
 use fold_db::storage::disk_pack::snapshot::seal_file_row;
-use mutation_log::{EntryHeader, Hex32, SignedEntry};
+use mutation_log::{EntryHeader, Hex32, SealOpener, SignedEntry};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 

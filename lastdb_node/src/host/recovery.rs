@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io;
+use std::io::IsTerminal;
 #[cfg(not(feature = "embedded"))]
 use std::path::Path;
 

@@ -1,15 +1,13 @@
 //! Download a chunked transfer: sealed manifest (`data.file`) plus each chunk envelope.
 
-use mutation_log::{DataBody, EntryHeader};
+use mutation_log::DataBody;
 use relay_protocol::is_hex64;
 use sha2::{Digest, Sha256};
 
 use super::super::body::Change;
 use super::super::Ctx;
 use super::file::FetchedFile;
-use super::{Cursor, ReadFailure};
 use crate::log_sync::relay::RelayClient;
-use crate::profile::private_fs as disk;
 
 /// Downloaded chunks survive the start of the next receive turn after an interruption.
 pub(in crate::log_sync::personal) const CHUNK_DIR: &str = "chunk-resume";
@@ -18,11 +16,9 @@ pub(in crate::log_sync::personal) const CHUNK_DIR: &str = "chunk-resume";
 pub(super) async fn fetch(
     ctx: &Ctx<'_>,
     client: &RelayClient,
-    cursor: &Cursor,
-    _header: &EntryHeader,
     data: &DataBody,
     change: &Change,
-) -> Result<FetchedFile, ReadFailure> {
+) -> Result<FetchedFile, String> {
     let Change::Record(record) = change else {
         return Ok(FetchedFile::Ready(None));
     };
@@ -59,66 +55,31 @@ pub(super) async fn fetch(
     let chunks = incoming.join(CHUNK_DIR);
     std::fs::create_dir_all(&chunks)
         .map_err(|e| format!("cannot prepare incoming chunk dir: {e}"))?;
-    if let Some(held) = cursor.spooled.as_deref() {
-        copy_spooled(held, &manifest_dest, &chunks, digests, sizes)?;
-    } else {
+    client
+        .blob_get(
+            &ctx.database_id,
+            &manifest_sha,
+            manifest_bytes,
+            &manifest_dest,
+        )
+        .await
+        .map_err(String::from)?;
+    for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
+        let dest = chunks.join(digest);
+        if resume_ok(&dest, digest, bytes) {
+            continue;
+        }
+        let _ = std::fs::remove_file(&dest);
         client
-            .blob_get(
-                &ctx.database_id,
-                &manifest_sha,
-                manifest_bytes,
-                &manifest_dest,
-            )
+            .blob_get(&ctx.database_id, digest, bytes, &dest)
             .await
-            .map_err(ReadFailure::from)?;
-        for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
-            let dest = chunks.join(digest);
-            if resume_ok(&dest, digest, bytes) {
-                continue;
-            }
+            .map_err(String::from)?;
+        if !resume_ok(&dest, digest, bytes) {
             let _ = std::fs::remove_file(&dest);
-            client
-                .blob_get(&ctx.database_id, digest, bytes, &dest)
-                .await
-                .map_err(ReadFailure::from)?;
-            if !resume_ok(&dest, digest, bytes) {
-                let _ = std::fs::remove_file(&dest);
-                return Err("a fetched chunk envelope does not match its digest".into());
-            }
+            return Err("a fetched chunk envelope does not match its digest".into());
         }
     }
     Ok(FetchedFile::Ready(Some(manifest_dest)))
-}
-
-fn copy_spooled(
-    held: &std::path::Path,
-    manifest_dest: &std::path::Path,
-    incoming: &std::path::Path,
-    digests: &[String],
-    sizes: &[u64],
-) -> Result<(), ReadFailure> {
-    let sealed = std::fs::read(held)
-        .map_err(|error| format!("cannot read the file of a spool entry: {error}"))?;
-    disk::write_private(manifest_dest, &sealed)
-        .map_err(|error| format!("cannot copy the file of a spool entry: {error}"))?;
-    let parent = held
-        .parent()
-        .ok_or_else(|| ReadFailure::from("a spool file has no parent directory"))?;
-    let stem = held
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| ReadFailure::from("a spool file name is invalid"))?;
-    for (index, (digest, &bytes)) in digests.iter().zip(sizes.iter()).enumerate() {
-        let src = parent.join(format!("{stem}.c{index:04}.bin"));
-        let sealed =
-            std::fs::read(&src).map_err(|error| format!("cannot read a spool chunk: {error}"))?;
-        if sealed.len() as u64 != bytes || hex_sha(&sealed) != *digest {
-            return Err("a spool chunk envelope does not match its entry".into());
-        }
-        disk::write_private(&incoming.join(digest), &sealed)
-            .map_err(|error| format!("cannot copy a spool chunk: {error}"))?;
-    }
-    Ok(())
 }
 
 fn resume_ok(path: &std::path::Path, digest: &str, bytes: u64) -> bool {

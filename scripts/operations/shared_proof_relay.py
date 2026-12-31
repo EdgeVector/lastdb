@@ -20,6 +20,7 @@ def enroll_publisher(publisher, environment="dev", *, direct=True):
     `cloud connect --json` answer."""
     require(direct and environment == "dev", "direct enrollment requires DEV")
     require("LASTDB_RELAY_URL" not in publisher.node.environment, "direct enrollment cannot use a relay override")
+    # repo-layer-check-ok: Only the protected DEV workflow of lastdb-infra gets here. CI uses the local relay.
     result = cli(publisher, "cloud", "connect", "--dev", "--json")
     require(result.get("credentials_saved") is True, "publisher DEV enrollment failed")
     if publisher.node.process is not None:

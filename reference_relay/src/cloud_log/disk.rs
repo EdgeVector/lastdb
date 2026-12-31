@@ -23,7 +23,7 @@ use crate::store::atomic_write;
 /// The Direct Sync state of one database.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Database {
-    /// Absent for a database whose creation is in the log of the older routes.
+    /// Absent until the owner registers it.
     pub(super) creation: Option<SignedEntry>,
     pub(super) prefix: Option<String>,
     pub(super) epoch: u64,

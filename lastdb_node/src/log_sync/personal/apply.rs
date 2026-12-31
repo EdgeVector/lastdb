@@ -25,10 +25,7 @@ use mutation_log::EntryHeader;
 use super::body::Change;
 use super::{apply_schema, Ctx};
 
-pub(super) use prepare::{
-    clamp_member_order, failed, head_of, local_member_replay_ceiling, observed_stamp_order,
-    prepare, stamp_of,
-};
+pub(super) use prepare::{failed, head_of, observed_stamp_order, prepare, stamp_of};
 use prepare::{invalid_record_error, observed_order};
 const RETAINED: &str = disk_format::kv::SIGNED_LOG_DATA_RETAINED_PREFIX;
 

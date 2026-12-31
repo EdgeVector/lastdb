@@ -101,10 +101,6 @@ ALLOWLIST: tuple[tuple[str, str], ...] = (
         "profile/dev endpoint config JSON is local file shape, not a socket DTO",
     ),
     (
-        "reference_relay/src/segment.rs",
-        "on-disk StoredLogItem segment markers quarantine shape, not relay_protocol wire",
-    ),
-    (
         "reference_relay/src/store.rs",
         "on-disk blob meta / floor JSON readers outside typed log items",
     ),

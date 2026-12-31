@@ -37,7 +37,7 @@ public repository. Wire contracts and design docs enter it only when approved fo
 The unsigned mutation log, proposal log, and snapshot path are retired.
 Read `docs/designs/relay-protocol.md` before
 changing sync, AcceptEntry, or relay code. Grants live only as signed chain
-entries; relays gate access from publisher-signed grant entries (and list a writer's device streams with `log/streams`, gated like an all-devices `log/read`). The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
+entries; relays gate access from publisher-signed grant entries. The personal database has a snapshot: the native files of the store plus a publisher-signed `snapshot` entry on its own stream (`docs/designs/relay-protocol.md`); the old cloud snapshot is gone. DEV proofs run in
 `.github/workflows/log-sync-proofs.yml` against in-repo `reference_relay`.
 
 ### Reference relay ceiling
@@ -137,10 +137,8 @@ builds hold Direct Sync so that one release can use either cloud storage
 (owner decision, 2026-12-27). Production has a read origin too, so a production
 home moves when it installs a release that names it (owner approval,
 2026-12-27). A moved home cannot run an older release. PR builds stay offline.
-Current clients no longer opt into classic hosted `log/streams` discovery
-(`x-lastdb-discovery: v1`); relay homes list with grant-admitted signed
-`log/streams`, and Direct Sync homes use the service-published discovery
-files (relay-removal phase 2c).
+Clients call no `log/*` route. Every home uses Direct Sync and finds streams
+through the service-published discovery files.
 
 ### Scoped extension: live DEV Direct Sync proof (Wave 4)
 

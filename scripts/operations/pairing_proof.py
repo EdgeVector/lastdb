@@ -110,6 +110,8 @@ def main():
     threading.Thread(target=mailbox.serve_forever, daemon=True).start()
     relay, relay_url, _relay_data = start_relay(args.relay, root / "relay")
     env = {"LASTDB_RELAY_URL": relay_url, "LASTDB_DEV_LOCAL_RELAY": "1"}
+    # An import copies the databases from the relay, so the pair commands need it too.
+    os.environ.update(env)
     nodes = []
     try:
         for name in ("publisher", "owner", "paired"):
@@ -259,8 +261,18 @@ def prepare(cli, publisher, owner):
     act(publisher, action="grant", database=publisher.db, grantee=owner.key, role="read",
         until_ms=int(time.time() * 1000) + 3_600_000)
     wait_record(owner, publisher.db, "shared-1", "from-publisher")
+    publish(owner)
     publisher.shared = publisher.db
     owner.owned = owner.db
+
+
+def publish(node):
+    """Send what the node wrote: a paired device starts from what the owner published."""
+    reply = node.call(
+        "/api/system/prepare-stop",
+        {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
+    node.call("/api/system/prepare-stop/cancel", method="POST")
+    require(reply.get("detail") == "uploaded the spool", f"prepare-stop: {reply!r}")
 
 
 def act(node, **body):

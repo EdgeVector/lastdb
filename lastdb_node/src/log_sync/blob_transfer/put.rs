@@ -1,18 +1,23 @@
 //! Begin / upload / commit of an attachment upload.
 
 use std::sync::Arc;
+use tokio::io::AsyncSeekExt;
 
 use relay_protocol::{AttachmentPut, BlobPutRequest, BlobPutStage, ErrorCode};
 use reqwest::header::{HeaderName, HeaderValue};
 use tokio::fs;
 
 use super::url_guard;
-use super::{RawSource, SIZE_REFUSED};
+use super::RawSource;
 use crate::log_sync::relay::{CallError, RelayClient};
 use relay_transfer::UploadSource;
 
+/// Starts the error of a begin that the relay refused for the size of the file. The relay
+/// answered HTTP 400 with code `invalid_request` and field `bytes`, and does not say its limit.
+const SIZE_REFUSED: &str = "the relay refused the blob size";
+
 /// True when live quota refused the request (`429` / `quota.bytes`).
-pub(in crate::log_sync) fn is_quota_bytes(error: &CallError) -> bool {
+fn is_quota_bytes(error: &CallError) -> bool {
     error.refusal(429).is_some_and(|answer| {
         answer.code == ErrorCode::RateLimited && answer.field == "quota.bytes"
     })

@@ -31,8 +31,7 @@ fn bad_target(_: String) -> ApiError {
     ApiError::invalid("direct_r2.target")
 }
 
-/// The one route has three bodies: an inventory announcement, an object of Direct Sync, and an
-/// upload of the older sync.
+/// The one route has two bodies: an inventory announcement and an object.
 pub(super) async fn put(
     State(state): State<Arc<AppState>>,
     Extension(caller): Extension<Caller>,
@@ -49,8 +48,7 @@ pub(super) async fn put(
         let answer = object(&state, &caller, &headers, put).await?;
         return Ok(Json(answer).into_response());
     }
-    let answer = crate::blob_api::log_put(State(state), Extension(caller), headers, body).await?;
-    Ok(answer.into_response())
+    Err(ApiError::invalid(error_fields::BODY))
 }
 
 async fn object(

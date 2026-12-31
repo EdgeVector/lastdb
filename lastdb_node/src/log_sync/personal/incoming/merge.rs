@@ -2,7 +2,7 @@
 
 use fold_db::fold_db_core::mutation_manager::ReplayStreamHead;
 use fold_db::record_value::InlineWrite;
-use mutation_log::{SignedEntry, StreamKind};
+use mutation_log::{SealOpener, SignedEntry, StreamKind};
 
 use super::super::body;
 use super::file::invalid_file_reason;

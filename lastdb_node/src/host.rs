@@ -113,7 +113,6 @@ impl Host {
     /// Boot with a seed the host already holds. Does not write `identity.key`.
     ///
     /// The embedded phone uses this. The shipping daemon calls [`Self::boot`].
-    #[cfg(feature = "embedded")]
     pub async fn boot_with_seed(home: &Path, seed: Zeroizing<[u8; 32]>) -> Result<Self, String> {
         Self::boot_inner(home, false, Some(seed)).await
     }

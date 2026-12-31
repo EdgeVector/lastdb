@@ -16,6 +16,7 @@
 
 mod apply;
 mod apply_schema;
+use super::record_files as files;
 use crate::accepted_body as body;
 pub(in crate::log_sync) mod cited;
 mod database;

@@ -33,7 +33,7 @@ sys.path[:0] = [str(_OPS), str(_OPS.parent)]
 from benchmarks.node import Node  # noqa: E402
 from harness import node_key, send_unix_request  # noqa: E402
 from pairing_proof import (  # noqa: E402
-    Mailbox, decode_code, mailbox_get, pair_json, start_relay, stop_node,
+    Mailbox, decode_code, mailbox_get, pair_json, publish, start_relay, stop_node,
 )
 from record_runs import definition, require  # noqa: E402
 import v1_records as v1  # noqa: E402
@@ -162,11 +162,7 @@ def publish_personal(owner):
     declare(owner, personal, schema)
     v1.write_items(owner, [v1.create_item(
         SCHEMA, {"hash": KEY}, {"id": KEY, "body": BODY}, database=personal)])
-    reply = owner.call(
-        "/api/system/prepare-stop",
-        {"upload": True, "deadline_ms": 60_000, "hold_ms": 60_000})[0]
-    owner.call("/api/system/prepare-stop/cancel", method="POST")
-    require(reply.get("detail") == "uploaded the spool", f"prepare-stop: {reply!r}")
+    publish(owner)
 
 
 def declare(owner, personal, schema):

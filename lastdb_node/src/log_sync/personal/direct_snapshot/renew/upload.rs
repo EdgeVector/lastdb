@@ -171,7 +171,6 @@ impl Job<'_> {
             ctx,
             &client,
             cut,
-            None,
             files,
             links,
             (prior, Default::default()),

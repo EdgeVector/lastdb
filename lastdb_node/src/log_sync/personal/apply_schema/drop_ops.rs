@@ -1,6 +1,6 @@
 //! Remote schema drops, fence-field reconciliation, and deterministic replay receipts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fold_db::fold_db_core::mutation_manager::{
     LogRow, ReplayStamp, ReplayStreamHead, SchemaReplayFieldWinners,

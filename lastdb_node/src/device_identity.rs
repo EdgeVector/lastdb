@@ -5,6 +5,7 @@
 //! captured write is stamped with it at its commit, and the sync code reads it
 //! for every entry it signs.
 
+use rand::RngCore;
 use std::path::Path;
 
 use mutation_log::StreamId;

@@ -178,7 +178,7 @@ pub(super) async fn fetch(
         // Chunked transfers always download by digest (manifest + envelopes),
         // including on named-file relays: the private name covers only the
         // sealed manifest; chunk envelopes have no private name.
-        return super::chunked_fetch::fetch(ctx, client, cursor, header, data, change).await;
+        return super::chunked_fetch::fetch(ctx, client, data, change).await;
     }
     let file = data
         .file

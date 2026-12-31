@@ -52,44 +52,6 @@ pub(super) fn find(
     expected.existing(root, &dir)
 }
 
-impl Scan {
-    pub(super) fn page(
-        root: &Path,
-        previous: Option<Self>,
-    ) -> Result<(Vec<String>, Option<Self>), String> {
-        let Some(dir) = store(root, false)? else {
-            return Ok((Vec::new(), None));
-        };
-        os_compat::try_lock(&dir).map_err(|_| DISK)?;
-        let identity = disk::DirInode::of_file(&dir).map_err(|_| DISK)?;
-        let path = root.join(DIRECTORY);
-        let mut scan = match previous {
-            Some(scan) if scan.dir == identity => scan,
-            Some(_) => return Err(CHANGED.into()),
-            None => Self {
-                dir: identity,
-                entries: std::fs::read_dir(&path).map_err(|_| DISK)?,
-            },
-        };
-        let mut names = Vec::new();
-        let mut more = true;
-        for _ in 0..256 {
-            let Some(entry) = scan.entries.next() else {
-                more = false;
-                break;
-            };
-            let name = entry.map_err(|_| DISK)?.file_name();
-            if let Some(name) = name.to_str().filter(|s| relay_protocol::is_hex64(s)) {
-                names.push(name.to_owned());
-            }
-        }
-        if !identity.matches_dir(&path) || !disk::same_inode(&directory(root)?, DIRECTORY, &dir) {
-            return Err(CHANGED.into());
-        }
-        Ok((names, more.then_some(scan)))
-    }
-}
-
 fn directory(path: &Path) -> Result<File, String> {
     let path = std::path::absolute(path).map_err(|_| DISK)?;
     let dir = disk::open_directory(&path).map_err(|_| DISK)?;

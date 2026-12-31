@@ -1,7 +1,7 @@
 //! A direct data entry in the receive path: open its sealed content, fetch its file, apply it.
 
 use fold_db::fold_db_core::mutation_manager::{LogRow, ReplayStreamHead};
-use mutation_log::{DataBody, EntryHeader, NodeKey};
+use mutation_log::{DataBody, EntryHeader, NodeKey, SealOpener};
 
 use super::super::body::{self, Change};
 use super::super::{apply, Ctx};

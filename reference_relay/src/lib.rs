@@ -1,36 +1,27 @@
 //! In-repo reference relay for CI signed-log proofs.
 //!
 //! `reference_relay --listen 127.0.0.1:0 --data-dir DIR` prints the bound
-//! address, then serves every `relay_protocol::Route` and writes one line per request to stderr. HTTP `nodeSignature` is
-//! verified, then access is gated by a per-database grant index built from
-//! owner-signed `creation` / `grant` entries (rebuilt from the stored logs on
-//! open). No `AcceptEntry`: record payloads are never decrypted or applied.
+//! address, then serves Direct Sync and the attachment routes and writes one line per request to stderr.
+//! HTTP `nodeSignature` is verified, then access is gated by a per-database grant index built
+//! from the creations and grants that the owners registered (rebuilt on open). Record payloads
+//! are never decrypted or applied.
 
 mod account;
 mod auth;
 mod blob_api;
 mod blob_http;
-mod blob_staging;
+mod blob_list;
 mod blob_store;
-mod blob_sweep;
 mod cloud_log;
 mod error;
 mod gate;
 mod grant_index;
-mod grant_load;
 mod handlers;
-mod heads;
 mod mailbox;
 mod presign;
 mod refusal;
 mod request_log;
-mod reset;
-mod segment;
-mod segment_api;
 mod store;
-mod store_read;
-mod trim;
-mod trim_plan;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -48,13 +39,11 @@ use tokio::sync::Mutex;
 
 use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
-use blob_sweep::{blob_drop, blob_list};
-use handlers::{database_named, log_append, log_changed, log_read, log_streams, AppState};
+use blob_list::blob_list;
+use handlers::{database_named, AppState};
 use mailbox::{mailbox_get, mailbox_put, MAILBOX_PATH};
 use presign::{BLOB_BYTES_PATH, BLOB_UPLOAD_PATH};
-use reset::database_reset;
 use store::Store;
-use trim::log_trim;
 
 /// The hosted relay runs on AWS Lambda, which takes at most 6 MB in one request and returns at
 /// most 6 MB in one response. That is the protocol's only request and response size
@@ -69,54 +58,13 @@ struct Cli {
     /// Bind address (`127.0.0.1:0` lets the OS pick a free port).
     #[arg(long, default_value = "127.0.0.1:0")]
     listen: SocketAddr,
-    /// Durable store root for logs, blobs, and the presign secret.
+    /// Durable store root for the cloud log, the attachments, and the presign secret.
     #[arg(long)]
     data_dir: PathBuf,
-    /// Refuse a `blob.put` begin for a blob larger than this many bytes, the way the LastDB Cloud
+    /// Refuse an upload larger than this many bytes, the way the LastDB Cloud
     /// relay does (HTTP 400, `invalid_request`, field `bytes`). No limit when absent.
     #[arg(long)]
     max_blob_bytes: Option<u64>,
-    /// `ROUTE=FIELD`, for example `log/streams=provider.dynamo.conflict`: answer the first request
-    /// of that route with HTTP 429 `rate_limited` and that field, as the LastDB Cloud relay does when a
-    /// transaction collides (`quota.bytes` for a quota refusal). Later requests are served. May be
-    /// repeated. Only the retry proof uses it.
-    #[arg(long, value_name = "ROUTE=FIELD")]
-    refuse_first: Vec<String>,
-    /// Read an upload body at most this many bytes a second (a slow uplink). Only the proof uses it.
-    #[arg(long)]
-    upload_bytes_per_second: Option<u64>,
-    /// Slow only this many uploads, the first ones (a slow connection on a fast link). Without it
-    /// `--upload-bytes-per-second` slows every upload. Only the proof uses it.
-    #[arg(long, requires = "upload_bytes_per_second")]
-    upload_slow_connections: Option<u64>,
-    /// After this many bytes of an upload body, stop reading it and hold the connection (a stalled
-    /// uplink). Only the proof uses it.
-    #[arg(long)]
-    upload_stall_after: Option<u64>,
-    /// `close-once`: drop the connection of the first large upload after part of its body (the
-    /// object store closed it). `400`: answer every large upload with HTTP 400 (BadDigest). Only
-    /// the proof uses it.
-    #[arg(long, value_parser = ["close-once", "400"])]
-    upload_fault: Option<String>,
-    /// Send a download of 256 KiB or more at most this many bytes a second (a connection that
-    /// trickles, or a slow link). Only the proof uses it.
-    #[arg(long)]
-    download_bytes_per_second: Option<u64>,
-    /// Slow only this many downloads, the first ones (a slow connection on a fast link). Without
-    /// it `--download-bytes-per-second` slows every download. Only the proof uses it.
-    #[arg(long, requires = "download_bytes_per_second")]
-    download_slow_connections: Option<u64>,
-    /// Answer a `Range` request with HTTP 200 and the whole file, as a store does that does not
-    /// serve ranges. Only the proof uses it.
-    #[arg(long)]
-    download_ignore_range: bool,
-    /// Match hosted relay behavior for submit-only `blob.drop` member fencing.
-    #[arg(long)]
-    hosted_log_put: bool,
-    /// Accept `x-lastdb-upload-purpose: snapshot` and `snapshot_staging.mark_retire`
-    /// (server `SNAPSHOT_STAGING` stand-in; default off matches cloud CDK).
-    #[arg(long)]
-    snapshot_staging: bool,
 }
 
 /// Run the independent reference-relay program with its full CLI.
@@ -175,7 +123,7 @@ async fn serve(
         let _ = ready.send(addr);
     }
     println!("{addr}");
-    let mut grants = grant_load::rebuild(store.root()).await;
+    let mut grants = grant_index::GrantIndex::default();
     cloud_log::load_grants(store.root(), &mut grants).await;
     let cloud_log = cloud_log::CloudLog::new(store.root());
     let state = Arc::new(AppState {
@@ -184,24 +132,10 @@ async fn serve(
         listen_addr: addr,
         secret,
         grants: Mutex::new(grants),
-        trim_lock: Mutex::new(()),
         blob_lock: Mutex::new(()),
         mailbox: Mutex::new(std::collections::HashMap::new()),
         max_blob_bytes: cli.max_blob_bytes,
-        upload_bytes_per_second: cli.upload_bytes_per_second,
-        upload_slow_connections: cli.upload_slow_connections,
-        uploads_seen: std::sync::atomic::AtomicU64::new(0),
-        upload_stall_after: cli.upload_stall_after,
-        upload_fault: cli.upload_fault,
-        upload_fault_done: std::sync::atomic::AtomicBool::new(false),
-        download_bytes_per_second: cli.download_bytes_per_second,
-        download_slow_connections: cli.download_slow_connections,
-        downloads_seen: std::sync::atomic::AtomicU64::new(0),
-        download_ignore_range: cli.download_ignore_range,
-        hosted_log_put: cli.hosted_log_put,
-        snapshot_staging: cli.snapshot_staging,
     });
-    let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
     let app = cloud_log::routes(protocol_routes(Router::new()))
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
@@ -216,8 +150,8 @@ async fn serve(
         .route(MAILBOX_PATH, put(mailbox_put).get(mailbox_get))
         .layer(DefaultBodyLimit::max(PLATFORM_PAYLOAD_MAX_BYTES))
         .layer(middleware::from_fn_with_state(
-            refusals,
-            refusal::auth_and_refuse,
+            Arc::new(refusal::SeenNonces::default()),
+            refusal::authenticate,
         ))
         .layer(middleware::from_fn(request_log::log_request))
         .with_state(state);
@@ -231,52 +165,21 @@ fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
     let path = Route::path;
     router
         .route(
-            path(Route::LogAppend),
-            post(log_append).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
             path(Route::AccountDatabases),
             post(account::databases).layer(middleware::from_fn(run_detached)),
-        )
-        .route(path(Route::LogRead), post(log_read))
-        .route(path(Route::LogStreams), post(log_streams))
-        .route(path(Route::LogChanged), post(log_changed))
-        .route(
-            path(Route::LogTrim),
-            post(log_trim).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            path(Route::BlobPut),
-            post(blob_put).layer(middleware::from_fn(run_detached)),
         )
         .route(
             path(Route::AttachmentPut),
             post(blob_put).layer(middleware::from_fn(run_detached)),
         )
-        .route(path(Route::BlobGet), post(blob_get))
         .route(path(Route::AttachmentGet), post(blob_get))
-        .route(path(Route::BlobList), post(blob_list))
         .route(path(Route::AttachmentList), post(blob_list))
-        .route(
-            path(Route::BlobDrop),
-            post(blob_drop).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            path(Route::AttachmentDrop),
-            post(blob_drop).layer(middleware::from_fn(run_detached)),
-        )
         .route(path(Route::DatabaseNamed), post(database_named))
-        .route(
-            path(Route::DatabaseReset),
-            post(database_reset).layer(middleware::from_fn(run_detached)),
-        )
 }
 
 /// A route that changes the store runs to its end even when the caller goes away. The server
 /// drops the future of a request whose connection closed, and such a handler can stop between two
-/// of its steps: a `log.append` of a segment that wrote the item and did not yet move the head
-/// left an item above the head, and every later append of that stream was a conflict
-/// (`segment.first_seq`) until the relay restarted. A node killed in the middle of a call closes
+/// of its steps, which leaves an object without its lease or its directory file. A node killed in the middle of a call closes
 /// its connection that way. The spawned task finishes the handler, and its answer is dropped
 /// when nobody waits for it any more.
 async fn run_detached(request: Request, next: Next) -> Response {

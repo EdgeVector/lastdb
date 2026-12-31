@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use fold_db::record_value::FileMarker;
-use mutation_log::EntryHeader;
+use mutation_log::{EntryHeader, SealOpener};
 use serde::Deserialize;
 use zeroize::Zeroizing;
 

@@ -13,7 +13,7 @@ use relay_protocol::{error_fields, CHECKSUM_SHA256_HEADER};
 use serde::Deserialize;
 use tokio::fs;
 
-use crate::blob_http::{send_file, upload_chunks};
+use crate::blob_http::send_file;
 use crate::blob_store::{receive, PartGuard};
 use crate::error::{ApiError, ApiResult};
 use crate::handlers::AppState;
@@ -60,7 +60,7 @@ pub(super) async fn upload(
         PARTS.fetch_add(1, Ordering::Relaxed)
     ));
     let _part = PartGuard::new(part.clone());
-    let mut chunks = upload_chunks(&state, &headers, body).await?;
+    let mut chunks = body.into_data_stream();
     let (count, digest) = receive(&part, &mut chunks, bytes).await?;
     if count != bytes {
         return Err(ApiError::invalid(error_fields::BYTES));
@@ -105,7 +105,7 @@ pub(super) async fn read(State(state): State<Arc<AppState>>, Path(key): Path<Str
             (header::ETAG, etag),
             (header::CONTENT_LENGTH, held.len().to_string()),
         ],
-        send_file(&state, file, held.len()),
+        send_file(file),
     )
         .into_response()
 }

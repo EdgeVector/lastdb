@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fold_db::fold_db_core::mutation_manager::ReplayStamp;
 use fold_db::schema::types::{Mutation, Schema};
-use mutation_log::{EntryHeader, EntryId, SignedEntry, StreamKind};
+use mutation_log::{EntryHeader, EntryId, SealOpener, SignedEntry, StreamKind};
 
 use super::super::apply::{failed, stamp_of};
 use super::super::body::{self, Change, RecordChange};

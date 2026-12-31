@@ -5,7 +5,7 @@
 use fold_db::crypto::unified::{derive, log_seal_bound};
 use fold_db::storage::disk_backup::accepted::EntryFile;
 use fold_db::storage::disk_pack::snapshot::FileStoreBuilder;
-use mutation_log::{DatabaseId, EntryHeader, SignedEntry, StreamKind};
+use mutation_log::{DatabaseId, EntryHeader, SealOpener, SignedEntry, StreamKind};
 use rustix::fs::{self, Mode};
 use rustix::io::Errno;
 use std::fs::File;
