@@ -1,4 +1,4 @@
-"""Isolated real nodes and transport evidence for the live DEV Direct Sync proof."""
+"""Isolated real nodes and transport evidence for the Direct Sync proof, live DEV or a local relay."""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +12,7 @@ import time
 import uuid
 
 from benchmarks.node import Node
+from direct_sync_dev_trace import json_lines, object_kind
 from harness import node_key, send_unix_request
 from record_runs import definition, held, require
 import v1_records as v1
@@ -35,43 +36,6 @@ def derive(key, label, context):
     extracted = hmac.new(bytes(32), key, hashlib.sha256).digest()
     info = label.encode() + b"\x00" + context + b"\x01"
     return hmac.new(extracted, info, hashlib.sha256).digest()
-
-
-def json_lines(path):
-    if not path.is_file():
-        return []
-    data = path.read_bytes()
-    # A writer may still be appending the final line.
-    complete = data[:data.rfind(b"\n") + 1]
-    rows = [json.loads(line) for line in complete.splitlines() if line]
-    for row in rows:
-        require(isinstance(row, dict) and row.get("version") == 1,
-                "unsupported transport evidence record")
-        require(not row.get("truncated"), "transport evidence was truncated")
-    return rows
-
-
-def object_kind(path):
-    if not isinstance(path, str):
-        return None
-    parts = path.split("/")
-    if len(parts) == 5 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "inventory":
-        return "inventory"
-    if len(parts) >= 5 and parts[:3] == ["r2-sync", "v1", "p"]:
-        tail = parts[4:]
-    elif len(parts) >= 7 and parts[:3] == ["r2-sync", "v1", "o"] and parts[4] == "d":
-        tail = parts[6:]
-        if len(tail) in (4, 5) and tail[0] == "g":
-            tail = tail[2:]
-    else:
-        return None
-    if len(tail) == 1 and tail[0] in ("latest", "streams", "grants"):
-        return tail[0]
-    if len(tail) == 2 and tail[0] in ("facts", "end"):
-        return {"facts": "facts", "end": "stream_end"}[tail[0]]
-    if len(tail) == 3 and tail[0] == "snapshot":
-        return {"manifests": "snapshot_manifest", "files": "snapshot_file"}.get(tail[1])
-    return "bundle" if len(tail) == 3 and tail[0] == "published" else None
 
 
 def wait(what, probe, nodes=(), seconds=WAIT_SECONDS):
@@ -106,10 +70,14 @@ class DirectHome:
         self.last_wake = 0.0
         self.out = out / name
         self.out.mkdir(mode=0o700, parents=True)
-        environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off",
-                       "LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin}
+        self.local = args.reference_relay is not None
+        environment = {"LASTDB_ENV": "dev", "LASTDB_TELEMETRY": "off"}
+        # A local relay serves the reads too, and a node must ask for Direct Sync with it.
+        environment.update({"LASTDB_RELAY_URL": args.relay_url} if self.local
+                           else {"LASTDB_DIRECT_R2_READ_ORIGIN": args.read_origin})
         try:
             self.node = Node(Path(args.daemon), args.revision, self.out, environment=environment,
+                             arguments=("--sync-mode", "r2") if self.local else (),
                              version_marker=getattr(args, "version_marker", None))
         except BaseException:
             shutil.rmtree(self.out, ignore_errors=True)
@@ -150,6 +118,14 @@ class DirectHome:
         phrase_path.unlink()
 
     def enroll(self):
+        if self.local:
+            # The local relay has no accounts: this setting makes the node an owner on it.
+            self.node.environment["LASTDB_DEV_LOCAL_RELAY"] = "1"
+            if self.node.process is not None:
+                self.node.stop()
+                self.start()
+                self.wake(force=True)
+            return
         from shared_proof_relay import enroll_publisher
         reply = enroll_publisher(self, "dev", direct=True)
         require(isinstance(reply, dict) and reply.get("credentials_saved") is True,
@@ -202,6 +178,8 @@ class DirectHome:
         require(path.is_file(), f"{self.name}: Direct Sync was not enabled automatically")
         marker = json.loads(path.read_text())
         require(is_hex(marker), f"{self.name}: invalid Direct Sync marker")
+        if self.local:
+            return marker
         env = self.node.daemon_env()
         require(not any(name in env for name in (
             "LASTDB_RELAY_URL", "LASTDB_PROD_RELAY_URL", "LASTDB_DEV_LOCAL_RELAY")),
@@ -211,7 +189,8 @@ class DirectHome:
 
     def require_unenrolled(self):
         present = [name for name in CREDENTIALS if (self.node.home / name).exists()]
-        require(not present, f"{self.name}: home has cloud enrollment or registration files")
+        require(not present and "LASTDB_DEV_LOCAL_RELAY" not in self.node.environment,
+                f"{self.name}: home is enrolled")
 
     def journal(self, database, kind):
         home = self.node.home

@@ -169,30 +169,18 @@ async fn stage_owned_snapshots(
     )>,
     String,
 > {
-    let relay = crate::cloud::load_saved_credentials(home)
-        .ok()
-        .flatten()
-        .map_or_else(
-            || {
-                crate::profile::endpoints::cloud_api_url_for(
-                    crate::profile::endpoints::Environment::from_env_or_prod(),
-                )
-                .to_owned()
-            },
-            |saved| saved.api_url,
-        );
+    let relay = crate::cloud::direct_sync_relay(home)
+        .ok_or("direct R2 restore needs the relay of this environment")?;
     let mut staged = Vec::new();
     for owned_db in databases {
-        let (prefix, prefix_epoch) = match crate::log_sync::direct_r2::fetch_location_with(
+        // Without its location, an older log of a moved database would pass for the newest.
+        let at = crate::log_sync::direct_r2::fetch_location_with(
             &relay,
             scope.signer.clone(),
             &owned_db.database_id,
         )
-        .await
-        {
-            Ok(loc) => (loc.prefix, loc.prefix_epoch),
-            Err(_) => (None, 0),
-        };
+        .await?;
+        let (prefix, prefix_epoch) = (at.prefix, at.prefix_epoch);
         let db_scope = SnapshotScope::from_seed(scope.seed).with_prefix(prefix.clone());
         let selected = db_scope
             .select(reader, owned_db, None)

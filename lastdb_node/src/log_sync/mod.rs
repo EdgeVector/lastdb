@@ -146,14 +146,7 @@ pub(crate) fn database_attachment_relay_url(
         return host
             .relay_url_override
             .clone()
-            .or_else(|| crate::cloud::relay_base_url(&host.home))
-            .or_else(|| {
-                let url = crate::profile::endpoints::cloud_api_url_for(
-                    crate::profile::endpoints::Environment::from_env_or_prod(),
-                );
-                let trimmed = url.trim().trim_end_matches('/');
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            });
+            .or_else(|| crate::cloud::direct_sync_relay(&host.home));
     }
     database_relay_url_by_id(host, database_id)
 }

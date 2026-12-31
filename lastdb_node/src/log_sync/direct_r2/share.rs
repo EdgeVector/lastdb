@@ -131,7 +131,7 @@ async fn stage(
     {
         Ok(loc) => (loc.prefix, loc.prefix_epoch),
         Err(error) if error.is_forbidden() => return Err(NO_SNAPSHOT.into()),
-        Err(_) => (None, 0),
+        Err(error) => return Err(error.into()),
     };
     let (selected, _) = snapshot::select(
         &link.source_at(read, prefix.as_deref()),

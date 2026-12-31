@@ -38,6 +38,7 @@ app_identity_crypto = { workspace = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 base64 = { workspace = true }
 clap = { workspace = true }
+cloud_log_storage = { path = "../cloud_log_storage" }
 futures = { workspace = true }
 hmac = { workspace = true }
 mutation_log = { path = "../contracts/mutation_log" }

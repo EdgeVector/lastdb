@@ -45,7 +45,7 @@ MODEL_PURITY_RE = re.compile(
     r"|\btracing::|\blog::|\bprintln!|\beprintln!|\bdbg!"
 )
 REFERENCE_RELAY_ALLOWED_DEPS = (
-    "app_identity_crypto", "axum", "base64", "clap", "futures", "hmac",
+    "app_identity_crypto", "axum", "base64", "clap", "cloud_log_storage", "futures", "hmac",
     "mutation_log", "relay_protocol", "serde", "serde_json", "sha2", "tokio",
 )
 REFERENCE_RELAY_CLOUD_RE = re.compile(

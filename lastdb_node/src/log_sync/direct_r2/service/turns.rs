@@ -45,6 +45,9 @@ pub(super) fn connected(host: &Host, relay: &str) -> bool {
         return super::super::startup::validate_connection(&host.home, &seed)
             .is_ok_and(|saved| saved == relay);
     }
+    if let Some(local) = crate::cloud::local_owner_relay() {
+        return super::super::require_environment().is_ok() && local == relay;
+    }
     let Ok(Some(saved)) = crate::cloud::load_verified_cloud_credentials(&host.home) else {
         return false;
     };

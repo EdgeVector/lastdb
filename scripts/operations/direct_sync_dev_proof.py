@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Live DEV end-to-end Direct Sync proof using real daemons and synthetic identities.
+"""End-to-end Direct Sync proof using real daemons and synthetic identities.
+
+It runs on the live DEV service, or with --reference-relay on a relay of this machine.
 
 Binaries must be built with `--features direct-r2-dev`. Each journey and its
 transport verification are recorded in summary.json.
@@ -16,7 +18,6 @@ import shutil
 import signal
 import sys
 import time
-from urllib.parse import urlsplit
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
@@ -26,12 +27,12 @@ from direct_sync_dev_journeys import (  # noqa: E402
     prove_prefix_rotation_and_revocation, prove_shared_member, start_fresh, verified,
 )
 from direct_sync_dev_nodes import SCHEMA, converge, error_code, wait  # noqa: E402
+from direct_sync_dev_setup import configure  # noqa: E402
 import v1_records as v1  # noqa: E402
 from record_runs import require  # noqa: E402
 
 FILE_PUT = "/relay/v5/attachment/put"
 FILE_GET = "/relay/v5/attachment/get"
-ENVIRONMENTS = _OPS.parents[1] / "lastdb_node" / "environments.json"
 
 
 def require_read_only(reader):
@@ -159,67 +160,6 @@ JOURNEYS = (
 )
 
 
-def dev_configuration():
-    """Read the same runtime DEV configuration sources as the daemon."""
-    raw = os.environ.get("LASTDB_DEV_ENVIRONMENTS_JSON")
-    if raw is None:
-        explicit = os.environ.get("LASTDB_DEV_ENVIRONMENTS_FILE")
-        if explicit is not None:
-            path = Path(explicit).expanduser() if explicit else None
-        else:
-            base = os.environ.get("XDG_CONFIG_HOME")
-            path = (Path(base) if base else Path.home() / ".config") / "lastdb" / "dev-environments.json"
-        raw = path.read_text() if path is not None and path.is_file() else ""
-    runtime = {}
-    if raw.strip():
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            raise RuntimeError("DEV configuration is not valid JSON") from None
-        require(isinstance(value, dict), "DEV configuration is not an object")
-        runtime = value.get("environments", {}).get("dev") if "environments" in value else value
-        runtime = runtime or {}
-        require(isinstance(runtime, dict), "DEV configuration is not an object")
-    compiled = json.loads(ENVIRONMENTS.read_text())["environments"]
-    defaults = compiled.get("dev") or {}
-    return {**defaults, **{k: v for k, v in runtime.items() if v}}, compiled
-
-
-def https_origin(value, label):
-    require(isinstance(value, str) and bool(value), f"{label} is not configured")
-    parsed = urlsplit(value)
-    require(parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username
-            and not parsed.password and not parsed.query and not parsed.fragment,
-            f"{label} must be an HTTPS URL without credentials, query, or fragment")
-    return value.rstrip("/")
-
-
-def configure(args):
-    dev, compiled = dev_configuration()
-    args.relay_url = https_origin(args.relay_url, "--relay-url")
-    configured = https_origin(dev.get("cloud_api"), "configured DEV cloud API")
-    require(args.relay_url == configured, "--relay-url differs from the configured DEV cloud API")
-    expected_read = dev.get("direct_r2_read_origin")
-    selected = args.read_origin if args.read_origin is not None else expected_read
-    args.read_origin = https_origin(selected, "--read-origin")
-    require(urlsplit(args.read_origin).path in ("", "/"), "--read-origin must not have a path")
-    # An explicit --read-origin overrides the DEV default for every generated node.
-    production = compiled.get("prod") or {}
-    prod_hosts = {urlsplit(v).hostname for v in production.values()
-                  if isinstance(v, str) and v.startswith("https://")}
-    require(urlsplit(args.relay_url).hostname not in prod_hosts
-            and urlsplit(args.read_origin).hostname not in prod_hosts,
-            "the proof cannot use a production endpoint")
-    require(urlsplit(args.read_origin).hostname != urlsplit(args.relay_url).hostname,
-            "the R2 read origin must be separate from the relay")
-    for name in ("daemon", "cli"):
-        value = getattr(args, name)
-        found = shutil.which(value) if os.sep not in value else value
-        path = Path(found or value).resolve()
-        require(path.is_file() and os.access(path, os.X_OK), f"--{name} is not an executable file")
-        setattr(args, name, str(path))
-
-
 def redact(text, proof):
     text = str(text)
     secrets = set()
@@ -326,9 +266,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--daemon", required=True)
     parser.add_argument("--cli", required=True)
-    parser.add_argument("--relay-url", required=True,
+    parser.add_argument("--reference-relay", type=Path, help="run on this relay program instead of live DEV")
+    parser.add_argument("--relay-url",
                         help="configured DEV admission and attachment origin")
-    parser.add_argument("--read-origin", required=True, help="DEV R2 read origin used by every generated node")
+    parser.add_argument("--read-origin", help="DEV R2 read origin used by every generated node")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version-marker", help="expected /api/version marker of a published binary")
@@ -337,10 +278,10 @@ def main():
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     journeys = {name: {"passed": False, "status": "not_run", "direct_r2_read_verified": False}
                 for name, _ in JOURNEYS}
-    proof, failure, cleaned, details = None, None, None, {}
+    proof, relay, failure, cleaned, details = None, None, None, None, {}
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
-        configure(args)
+        relay = configure(args)
         proof = Proof(args)
         run(proof, journeys)
     except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 record failure and clean up
@@ -349,6 +290,11 @@ def main():
     finally:
         if proof is not None:
             cleaned = cleanup(proof, failure is not None)
+        if relay is not None:
+            relay.terminate()
+            relay.wait(timeout=30)
+            if failure is None:
+                shutil.rmtree(args.output / "relay")
         signal.signal(signal.SIGTERM, previous)
 
     passed = (failure is None and cleaned is not None and cleaned["local_cleanup_passed"]
@@ -356,8 +302,8 @@ def main():
     result = {
         "source_revision": args.revision,
         "passed": passed,
-        "relay": "configured DEV relay",
-        "read_origin": "configured DEV R2 read origin",
+        "relay": "local relay" if args.reference_relay else "configured DEV relay",
+        "read_origin": "local relay" if args.reference_relay else "configured DEV R2 read origin",
         "direct_r2_read_verified": all(row["direct_r2_read_verified"] for row in journeys.values()),
         "journeys": journeys,
         "cleanup": cleaned,

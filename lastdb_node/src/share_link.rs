@@ -160,6 +160,9 @@ fn link_relay(host: &Host, database: &Database) -> Result<String, IssueError> {
 fn database_relay(host: &Host, database: &Database) -> Option<String> {
     if matches!(database.keys, KeySource::SeedAndId) {
         if host.direct_r2 {
+            if let Some(relay) = crate::cloud::local_owner_relay() {
+                return Some(relay);
+            }
             return crate::cloud::load_verified_cloud_credentials(&host.home)
                 .ok()
                 .flatten()

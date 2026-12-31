@@ -36,7 +36,7 @@ pub(crate) fn prepare_embedded(
     if !crate::cloud::sync_enabled(&host.home) {
         return Ok(None);
     }
-    prepare(host, super::startup::connection_url(host)?, origin).map(Some)
+    prepare(host, &super::startup::connection_url(host)?, origin).map(Some)
 }
 
 /// One sync of every database, going on until `until`. Every call is an explicit retry.

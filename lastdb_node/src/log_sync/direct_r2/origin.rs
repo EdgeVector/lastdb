@@ -10,11 +10,15 @@ pub fn read_origin() -> Result<String, String> {
     read_origin_for(Environment::from_env_or_prod())
 }
 
-/// The read origin of `environment`. Only DEV takes a runtime override.
+/// The read origin of `environment`: the local relay when one is named, and only DEV takes any
+/// other runtime override.
 ///
 /// # Errors
 /// The environment has no read origin, or the value is not a valid HTTPS origin.
 pub(crate) fn read_origin_for(environment: Environment) -> Result<String, String> {
+    if let Some(relay) = crate::cloud::local_relay() {
+        return validate_read_origin(&relay);
+    }
     if environment == Environment::Dev {
         return dev_read_origin();
     }
@@ -61,16 +65,21 @@ pub fn dev_read_origin() -> Result<String, String> {
 
 pub(crate) fn validate_read_origin(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    let url = reqwest::Url::parse(trimmed).map_err(|_| "invalid direct R2 read origin")?;
-    if url.scheme() != "https"
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
+    let url = endpoint(trimmed).ok_or("direct R2 reads require a dedicated HTTPS origin")?;
+    if url.path() != "/" {
         return Err("direct R2 reads require a dedicated HTTPS origin".into());
     }
     Ok(trimmed.to_owned())
+}
+
+/// A plain HTTPS address, or a plain HTTP one of this machine.
+pub(super) fn endpoint(raw: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    let plain = url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let allowed = url.scheme() == "https" || crate::cloud::is_loopback_http_url(raw);
+    (plain && allowed).then_some(url)
 }

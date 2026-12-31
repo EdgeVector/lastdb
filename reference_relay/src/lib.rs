@@ -13,6 +13,7 @@ mod blob_http;
 mod blob_staging;
 mod blob_store;
 mod blob_sweep;
+mod cloud_log;
 mod error;
 mod gate;
 mod grant_index;
@@ -45,7 +46,7 @@ use relay_protocol::Route;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
-use blob_api::{blob_get, blob_put, log_put};
+use blob_api::{blob_get, blob_put};
 use blob_http::{blob_bytes, blob_upload};
 use blob_sweep::{blob_drop, blob_list};
 use handlers::{database_named, log_append, log_changed, log_read, log_streams, AppState};
@@ -174,9 +175,12 @@ async fn serve(
         let _ = ready.send(addr);
     }
     println!("{addr}");
-    let grants = grant_load::rebuild(store.root()).await;
+    let mut grants = grant_load::rebuild(store.root()).await;
+    cloud_log::load_grants(store.root(), &mut grants).await;
+    let cloud_log = cloud_log::CloudLog::new(store.root());
     let state = Arc::new(AppState {
         store,
+        cloud_log,
         listen_addr: addr,
         secret,
         grants: Mutex::new(grants),
@@ -198,7 +202,7 @@ async fn serve(
         snapshot_staging: cli.snapshot_staging,
     });
     let refusals = refusal::Refusals::parse(&cli.refuse_first)?;
-    let app = protocol_routes(Router::new())
+    let app = cloud_log::routes(protocol_routes(Router::new()))
         // The object-store stand-in behind the presigned URLs; not protocol routes.
         .route(
             &format!("{BLOB_UPLOAD_PATH}/{{database_id}}/{{token}}"),
@@ -248,10 +252,6 @@ fn protocol_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
         .route(
             path(Route::AttachmentPut),
             post(blob_put).layer(middleware::from_fn(run_detached)),
-        )
-        .route(
-            relay_protocol::CLOUD_LOG_PUT_PATH,
-            post(log_put).layer(middleware::from_fn(run_detached)),
         )
         .route(path(Route::BlobGet), post(blob_get))
         .route(path(Route::AttachmentGet), post(blob_get))

@@ -2157,6 +2157,7 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "cloud_log_storage",
  "futures",
  "hmac",
  "mutation_log",

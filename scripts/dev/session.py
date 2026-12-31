@@ -27,10 +27,8 @@ def node_environment(home, relay):
     # With no relay address the node uses the LastDB Cloud API its saved credentials name.
     if relay:
         env["LASTDB_RELAY_URL"] = relay
-        # Only the publisher is enrolled for local sharing. Ordinary recipients
-        # sync over the explicit relay as they would with no hosted account.
-        if home.name == "owner":
-            env["LASTDB_DEV_LOCAL_RELAY"] = "1"
+        # Every member is enrolled with the local relay, as with an account of its own.
+        env["LASTDB_DEV_LOCAL_RELAY"] = "1"
     return env
 
 
@@ -199,9 +197,15 @@ class Session:
         home = self.home(name)
         check_socket_path_limit(home)
         env = node_environment(home, self.relay_url())
-        start_process(home, [str(self.daemon), "--data-dir", str(home)], env, lambda: ready_node(self.cli, home))
+        start_process(home, [str(self.daemon), "--data-dir", str(home), *self.sync_mode(home)], env,
+                      lambda: ready_node(self.cli, home))
         if self.state.get("env"):
             self.connect_node(name, env)
+
+    def sync_mode(self, home):
+        """Direct Sync on the local relay. A home of an older session keeps the sync it began with."""
+        fresh = not (home / "databases").exists()
+        return ("--sync-mode", "r2") if self.relay_url() and (fresh or (home / "direct-r2-home.json").exists()) else ()
 
     def connect_node(self, name, env):
         """Enroll the node's own fresh identity on the LastDB Cloud DEV relay, once: `lastdb cloud connect --dev`."""

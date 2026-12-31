@@ -92,13 +92,11 @@ pub fn require_environment() -> Result<Environment, String> {
     if !agree {
         return Err("Direct Sync needs one selected environment".into());
     }
-    if [
-        "LASTDB_RELAY_URL",
-        "LASTDB_PROD_RELAY_URL",
-        "LASTDB_DEV_LOCAL_RELAY",
-    ]
-    .iter()
-    .any(|name| std::env::var_os(name).is_some())
+    let named = |name| std::env::var_os(name).is_some();
+    // A relay on this machine serves Direct Sync itself. Any other relay is only the environment's.
+    let local = crate::cloud::local_relay().is_some();
+    if named("LASTDB_PROD_RELAY_URL")
+        || (!local && (named("LASTDB_RELAY_URL") || named("LASTDB_DEV_LOCAL_RELAY")))
     {
         return Err("Direct Sync cannot use a relay override".into());
     }
@@ -106,9 +104,12 @@ pub fn require_environment() -> Result<Environment, String> {
     Ok(environment)
 }
 
-/// Whether a public link of a Direct Sync owner can be read here: its relay is the cloud API
-/// of this process's environment, and that environment has a read origin.
+/// Whether a public link of a Direct Sync owner can be read here: its relay is the local relay
+/// when one is named, else the cloud API of this process's environment, which has a read origin.
 pub(crate) fn serves_link(relay: &str) -> bool {
+    if let Some(local) = crate::cloud::local_relay() {
+        return relay.trim_end_matches('/') == local;
+    }
     let environment = Environment::from_env_or_prod();
     super::origin::read_origin_for(environment).is_ok()
         && crate::profile::endpoints::environment_for_cloud_api_url(relay) == Some(environment)
@@ -124,11 +125,14 @@ pub(super) fn mark_seed(home: &Path, seed: &[u8; 32]) -> Result<(), String> {
     mark(home, &crate::personal_identity::database_id(seed))
 }
 
-pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<&'static str, String> {
+pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<String, String> {
     if crate::offline_home::read_home_identity_seed(home)?.is_some() {
         return connection(home);
     }
     let environment = require_environment()?;
+    if let Some(relay) = crate::cloud::local_owner_relay() {
+        return Ok(relay);
+    }
     let creds = crate::cloud::load_saved_credentials(home)?
         .ok_or("connect this new home before using Direct Sync")?;
     let pair = fold_db::security::Ed25519KeyPair::from_secret_key(seed)
@@ -144,7 +148,7 @@ pub(super) fn validate_connection(home: &Path, seed: &[u8; 32]) -> Result<&'stat
     {
         return Err(format!("Direct Sync needs an enrolled {environment} owner"));
     }
-    Ok(crate::profile::endpoints::cloud_api_url_for(environment))
+    Ok(crate::profile::endpoints::cloud_api_url_for(environment).to_owned())
 }
 
 fn mark(home: &Path, database: &str) -> Result<(), String> {
@@ -171,8 +175,12 @@ pub fn mark_restored_home(home: &Path) -> Result<(), String> {
     mark(home, &personal)
 }
 
-fn connection(home: &Path) -> Result<&'static str, String> {
+/// The relay that admits the uploads of this enrolled home.
+fn connection(home: &Path) -> Result<String, String> {
     let environment = require_environment()?;
+    if let Some(relay) = crate::cloud::local_owner_relay() {
+        return Ok(relay);
+    }
     let creds = crate::cloud::load_verified_cloud_credentials(home)?
         .ok_or("connect this new home before using Direct Sync")?;
     if creds.env != environment
@@ -182,12 +190,12 @@ fn connection(home: &Path) -> Result<&'static str, String> {
     {
         return Err(format!("Direct Sync needs an enrolled {environment} owner"));
     }
-    Ok(creds.api_url)
+    Ok(creds.api_url.to_owned())
 }
 
 /// Cloud API origin of an enrolled home. Used by the embedded supervisor.
 #[cfg(feature = "embedded")]
-pub(super) fn connection_url(host: &Host) -> Result<&'static str, String> {
+pub(super) fn connection_url(host: &Host) -> Result<String, String> {
     let seed = zeroize::Zeroizing::new(host.keypair.secret_key_bytes());
     validate_connection(&host.home, &seed)
 }
@@ -219,6 +227,9 @@ pub(crate) fn move_offered(host: &Host) -> bool {
 }
 
 fn movable(host: &Host) -> Result<(), String> {
+    if crate::cloud::local_relay().is_some() {
+        return Err("a home of a local relay does not move".into());
+    }
     let home = host.home.as_path();
     // The app may hold the seed of an embedded home, which then has no identity file. The
     // daemon reads that file at its next start.
@@ -288,7 +299,7 @@ pub(super) fn start_node(host: &Host) -> Result<DevSupervisor, String> {
     if !host.direct_r2 || database_id(&host.home)? != host.owned.default_id() {
         return Err("direct R2 requires the private default database".into());
     }
-    service::prepare(host, connection(&host.home)?, None)
+    service::prepare(host, &connection(&host.home)?, None)
 }
 
 /// Whether the storage holds the first snapshot of every database this node owns. The writes

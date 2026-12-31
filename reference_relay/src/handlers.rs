@@ -29,6 +29,8 @@ use crate::store_read::{read_position, ReadPosition};
 /// Shared process state.
 pub(crate) struct AppState {
     pub(crate) store: Store,
+    /// The databases and objects of Direct Sync.
+    pub(crate) cloud_log: crate::cloud_log::CloudLog,
     pub(crate) listen_addr: std::net::SocketAddr,
     pub(crate) secret: Vec<u8>,
     pub(crate) grants: Mutex<GrantIndex>,

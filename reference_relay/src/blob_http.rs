@@ -9,6 +9,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures::stream::BoxStream;
 use futures::StreamExt;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -47,6 +48,20 @@ pub(crate) async fn blob_upload(
     let checksum = headers
         .get(relay_protocol::CHECKSUM_SHA256_HEADER)
         .and_then(|value| value.to_str().ok());
+    let chunks = upload_chunks(&state, &headers, body).await?;
+    state
+        .store
+        .stage_put(&state.blob_lock, &database_id, &token, checksum, chunks)
+        .await?;
+    Ok(StatusCode::OK)
+}
+
+/// The chunks of an upload body, with the slow or broken uplink that a proof asked for.
+pub(crate) async fn upload_chunks(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: Body,
+) -> ApiResult<BoxStream<'static, Result<Bytes, axum::Error>>> {
     let large = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -84,17 +99,7 @@ pub(crate) async fn blob_upload(
         seen += len;
         pace_chunk(chunk, len, stalled, rate)
     });
-    state
-        .store
-        .stage_put(
-            &state.blob_lock,
-            &database_id,
-            &token,
-            checksum,
-            Box::pin(chunks),
-        )
-        .await?;
-    Ok(StatusCode::OK)
+    Ok(chunks.boxed())
 }
 
 async fn pace_chunk(
@@ -126,15 +131,7 @@ pub(crate) async fn blob_bytes(
         state.store.open_blob(&database_id, &blob_id).await?
     };
     let asked = range_start(&headers).filter(|_| !state.download_ignore_range);
-    let large = len >= PROOF_MIN_BYTES;
-    // Proof only: the first `download_slow_connections` large downloads (every one when it is not
-    // set) are sent at `download_bytes_per_second`.
-    let rate = state.download_bytes_per_second.filter(|_| {
-        large
-            && state
-                .download_slow_connections
-                .is_none_or(|slow| state.downloads_seen.fetch_add(1, Ordering::SeqCst) < slow)
-    });
+    let rate = download_rate(&state, len);
     let start = match asked {
         Some(start) if start >= len => {
             return Ok((
@@ -179,6 +176,25 @@ pub(crate) async fn blob_bytes(
         }
     }
     Ok(response)
+}
+
+/// Proof only: the first `download_slow_connections` large downloads (every one when it is not
+/// set) are sent at `download_bytes_per_second`.
+fn download_rate(state: &AppState, len: u64) -> Option<u64> {
+    state.download_bytes_per_second.filter(|_| {
+        len >= PROOF_MIN_BYTES
+            && state
+                .download_slow_connections
+                .is_none_or(|slow| state.downloads_seen.fetch_add(1, Ordering::SeqCst) < slow)
+    })
+}
+
+/// A whole file of `len` bytes as a response body, read in chunks.
+pub(crate) fn send_file(state: &AppState, file: tokio::fs::File, len: u64) -> Body {
+    let rate = download_rate(state, len);
+    Body::from_stream(
+        futures::stream::unfold(file, read_chunk).then(move |chunk| pace_download(chunk, rate)),
+    )
 }
 
 /// The `<start>` of a `Range: bytes=<start>-` header. Any other form is not a range this

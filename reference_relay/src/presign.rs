@@ -104,6 +104,56 @@ pub(crate) fn make_put_url(
     (url, expires_at_ms)
 }
 
+/// What an upload of a Direct Sync object is signed for besides its key.
+pub(crate) fn object_claim(bytes: u64, checksum: &str) -> String {
+    format!("{bytes}|{checksum}")
+}
+
+/// Build a signed upload URL for one Direct Sync object. It names the headers that the signature
+/// covers the way an object store does, because a node checks that list.
+pub(crate) fn make_object_url(
+    public_base: &str,
+    secret: &[u8],
+    key: &str,
+    claim: &str,
+    now_ms: u64,
+) -> (String, u64) {
+    let expires_at_ms = now_ms.saturating_add(TTL_MS);
+    let sig = sign(secret, object_target(key, claim), expires_at_ms);
+    let path = crate::cloud_log::OBJECT_UPLOAD_PATH;
+    let url = format!(
+        "{public_base}{path}/{key}?e={expires_at_ms}&s={sig}\
+         &X-Amz-SignedHeaders=content-length;if-none-match;x-amz-checksum-sha256"
+    );
+    (url, expires_at_ms)
+}
+
+/// Reject an expired or forged upload signature of a Direct Sync object.
+pub(crate) fn check_object(
+    secret: &[u8],
+    key: &str,
+    claim: &str,
+    expires_at_ms: u64,
+    sig: &str,
+    now_ms: u64,
+) -> ApiResult<()> {
+    verify_target(
+        secret,
+        object_target(key, claim),
+        expires_at_ms,
+        sig,
+        now_ms,
+    )
+}
+
+fn object_target<'a>(key: &'a str, claim: &'a str) -> SignedTarget<'a> {
+    SignedTarget {
+        method: "object",
+        database_id: key,
+        resource: claim,
+    }
+}
+
 /// Reject an expired or forged download signature.
 pub(crate) fn check_get(
     secret: &[u8],
