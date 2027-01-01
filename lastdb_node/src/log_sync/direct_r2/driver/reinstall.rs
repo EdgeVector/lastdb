@@ -1,6 +1,5 @@
 //! Replace the store with a newer snapshot when the logs this device still needed are gone.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use cloud_log_storage::OwnedDatabase;
