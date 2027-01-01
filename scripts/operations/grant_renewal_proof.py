@@ -16,7 +16,8 @@ proof runs in minutes:
 4. Removing members: remove_member sets renew-until to now. Renewal stops, each
    member leaves the grants within one period. The owner's node then snapshots on
    its own so the database moves to a new place the relay does not name to that
-   member. A later cutoff of another member still schedules its own snapshot.
+   member. A later cutoff of another member still schedules its own snapshot, even if
+   the owner is stopped across that later grant end.
 
 A failure prints each node's sync status and log warnings.
 """
@@ -124,7 +125,7 @@ def prove(pub, member, other, period_ms):
     OUTCOMES["reader_restored_prefix"] = member.place(member.db)
     print("3b. stopped reader restarted after the owner snapshot and followed the new prefix", flush=True)
 
-    later = period_ms * 2
+    later = period_ms * 3
     pub.act(action="grant", database=pub.db, grantee=other.key, role="read",
             period_ms=later, renew_until_ms=now_ms() + 3_600_000)
     wait("the later member to hold the seed", lambda: other.row("seed"))
@@ -143,12 +144,15 @@ def prove(pub, member, other, period_ms):
     pub.put("after-removal", "removed")
     wait("the relay to hold the record", lambda: uploaded(pub.node, pub.db))
     wait("the later member follows the first cutoff", lambda: other.row("after-removal"))
+    after_first = pub.place(pub.db)
+    require(now_ms() < other_end, "the later grant ended before the owner could be stopped")
+    pub.stop()
 
     def still_cut_off():
         member.wake()
         require(member.row("after-removal") is None,
                 "a record written after the move reached the removed member")
-        return member.place(member.db) != pub.place(pub.db)
+        return member.place(member.db) != after_first
 
     wait("removed member stays off the new place", still_cut_off, seconds=MARGIN_S * 2)
     member.stop()
@@ -161,9 +165,10 @@ def prove(pub, member, other, period_ms):
 
     wait("restarted removed member reports no longer a member", no_longer_a_member,
          seconds=MARGIN_S * 3)
-    after_first = pub.place(pub.db)
-    wait("the later member to leave the grants", lambda: member_grant(pub, other.key) is None,
+    wait("the later grant to end while the owner is stopped",
+         lambda: now_ms() >= other_end,
          seconds=(later / 1000) + MARGIN_S)
+    pub.start()
     wait("automatic cutoff snapshot after the later grant ended",
          lambda: pub.place(pub.db) not in (None, after_first),
          seconds=(later / 1000) + MARGIN_S * 3)

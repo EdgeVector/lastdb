@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,12 +16,19 @@ use crate::profile::private_fs as disk;
 
 const FILE: &str = "member-cutoff-ms";
 const LIMIT: usize = 8 * 1024;
+static CUTOFF: Mutex<()> = Mutex::new(());
 
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     dues: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_epoch: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_at_ms: Option<u64>,
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    CUTOFF.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn path(home: &Path, database_id: &str) -> PathBuf {
@@ -46,6 +54,7 @@ fn load(path: &Path) -> Result<State, String> {
         Some(due) => Ok(State {
             dues: BTreeSet::from([due]),
             pending_epoch: None,
+            pending_at_ms: None,
         }),
         None => Err("invalid member-cutoff request".to_owned()),
     }
@@ -76,6 +85,7 @@ fn snapshot_waiting(home: &Path, database_id: &str) -> bool {
 
 /// Remember that a snapshot is due once `until_ms` has passed. Keeps every outstanding deadline.
 pub(crate) fn schedule(home: &Path, database_id: &str, until_ms: u64) -> Result<(), String> {
+    let _guard = lock();
     let path = path(home, database_id);
     let mut state = load(&path)?;
     state.dues.insert(until_ms);
@@ -85,6 +95,7 @@ pub(crate) fn schedule(home: &Path, database_id: &str, until_ms: u64) -> Result<
 /// When a cutoff is due, ask for a snapshot and keep the request until the prefix moves.
 /// Otherwise return when to look again.
 pub(crate) fn poll(host: &Host, database_id: &str) -> Result<Option<u64>, String> {
+    let _guard = lock();
     let path = path(&host.home, database_id);
     let mut state = load(&path)?;
     if state.dues.is_empty() {
@@ -94,8 +105,12 @@ pub(crate) fn poll(host: &Host, database_id: &str) -> Result<Option<u64>, String
     let epoch = current_epoch(host, database_id)?;
     if let Some(pending) = state.pending_epoch {
         if epoch > pending {
-            state.dues.retain(|&due| due > now);
+            // Drop only deadlines that had already passed when this snapshot was asked for.
+            if let Some(at) = state.pending_at_ms {
+                state.dues.retain(|&due| due > at);
+            }
             state.pending_epoch = None;
+            state.pending_at_ms = None;
             save(&path, &state)?;
         }
     }
@@ -110,6 +125,7 @@ pub(crate) fn poll(host: &Host, database_id: &str) -> Result<Option<u64>, String
     }
     if state.pending_epoch.is_none() {
         state.pending_epoch = Some(epoch);
+        state.pending_at_ms = Some(now);
         save(&path, &state)?;
     }
     if !snapshot_waiting(&host.home, database_id) {
