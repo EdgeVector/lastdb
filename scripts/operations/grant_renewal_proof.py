@@ -13,10 +13,10 @@ proof runs in minutes:
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
    from the next period the member holds `read` and its write is refused. A stopped
    reader then restarts after the owner snapshots and follows the new prefix.
-4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
+4. Removing members: remove_member sets renew-until to now. Renewal stops, each
    member leaves the grants within one period. The owner's node then snapshots on
-   its own so the database moves to a new place the relay does not name to the
-   member, and a record written after that move does not reach them.
+   its own so the database moves to a new place the relay does not name to that
+   member. A later cutoff of another member still schedules its own snapshot.
 
 A failure prints each node's sync status and log warnings.
 """
@@ -63,11 +63,12 @@ def renewals(pub, member, first_end, period_s):
     return ends
 
 
-def prove(pub, member, period_ms):
+def prove(pub, member, other, period_ms):
     period_s = period_ms / 1000
     pub.create_database("renewal", "Grant renewal proof ")
     pub.put("seed", "seed")
     member.join(pub)
+    other.join(pub)
     granted = pub.act(action="grant", database=pub.db, grantee=member.key, role="write",
                       period_ms=period_ms, renew_until_ms=now_ms() + 3_600_000)
     require(granted.get("period_ms") == period_ms and "renew_until_ms" in granted, f"grant reply {granted!r}")
@@ -123,11 +124,17 @@ def prove(pub, member, period_ms):
     OUTCOMES["reader_restored_prefix"] = member.place(member.db)
     print("3b. stopped reader restarted after the owner snapshot and followed the new prefix", flush=True)
 
+    later = period_ms * 2
+    pub.act(action="grant", database=pub.db, grantee=other.key, role="read",
+            period_ms=later, renew_until_ms=now_ms() + 3_600_000)
+    wait("the later member to hold the seed", lambda: other.row("seed"))
     before = pub.place(pub.db)
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
-    end = removed["until_ms"]
+    other_removed = pub.act(action="remove_member", database=pub.db, grantee=other.key)
+    end, other_end = removed["until_ms"], other_removed["until_ms"]
     require(removed.get("renew_until_ms", end + 1) <= now_ms(), f"remove_member reply {removed!r}")
     require(end <= now_ms() + period_ms, f"access after removal ends past one period: {removed!r}")
+    require(other_end > end, f"the later member did not keep a later grant end: {other_removed!r}")
     wait("the member to leave the grants", lambda: member_grant(pub, member.key) is None,
          seconds=period_s + MARGIN_S)
     wait("automatic cutoff snapshot after the grant ended",
@@ -135,6 +142,7 @@ def prove(pub, member, period_ms):
          seconds=period_s + MARGIN_S * 3)
     pub.put("after-removal", "removed")
     wait("the relay to hold the record", lambda: uploaded(pub.node, pub.db))
+    wait("the later member follows the first cutoff", lambda: other.row("after-removal"))
 
     def still_cut_off():
         member.wake()
@@ -153,9 +161,27 @@ def prove(pub, member, period_ms):
 
     wait("restarted removed member reports no longer a member", no_longer_a_member,
          seconds=MARGIN_S * 3)
+    after_first = pub.place(pub.db)
+    wait("the later member to leave the grants", lambda: member_grant(pub, other.key) is None,
+         seconds=(later / 1000) + MARGIN_S)
+    wait("automatic cutoff snapshot after the later grant ended",
+         lambda: pub.place(pub.db) not in (None, after_first),
+         seconds=(later / 1000) + MARGIN_S * 3)
+    pub.put("after-later-removal", "later")
+    wait("the relay to hold the later record", lambda: uploaded(pub.node, pub.db))
+
+    def later_cut_off():
+        other.wake()
+        require(other.row("after-later-removal") is None,
+                "a record written after the later move reached the later member")
+        return other.place(other.db) != pub.place(pub.db)
+
+    wait("later removed member stays off the newest place", later_cut_off, seconds=MARGIN_S * 2)
     OUTCOMES["removed_end_ms"] = end
-    print("4. after remove_member the member left the grants; the owner snapshotted on its own, "
-          "the member received nothing, and a restart reports no longer a member",
+    OUTCOMES["later_removed_end_ms"] = other_end
+    print("4. after remove_member the owner snapshotted on its own for each grant end; "
+          "neither removed member received the records written after their cutoff, and a "
+          "restart of the first reports no longer a member",
           flush=True)
 
 
@@ -170,7 +196,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     relay = Relay(Path(args.relay_bin), args.output)
-    nodes = [Member(name, args, args.output, relay) for name in ("owner", "member")]
+    nodes = [Member(name, args, args.output, relay) for name in ("owner", "member", "other")]
     failure = None
     try:
         relay.start()
