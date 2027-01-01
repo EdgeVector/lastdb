@@ -275,9 +275,9 @@ These exist, and no others:
 ## Relay compatibility
 
 There is one relay protocol, 5 (`/relay/v5/`). The node and the reference relay speak protocol 5
-and no other; no earlier protocol is kept. Relay log sync routes (`log/*` and `database/reset`)
-are retired and answer HTTP 426 `upgrade_required` on LastDB Cloud; database sync uses Direct
-Sync (`cloud-log/*`) and file transfers use `attachment/*`.
+and no other; no earlier protocol is kept. The `log/append`, `log/read`, `log/streams`, and
+`database/reset` routes are retired and answer HTTP 426 `upgrade_required` on LastDB Cloud.
+Database sync uses Direct Sync (`cloud-log/*` and `log/put`); file transfers use `attachment/*`.
 
 ## Remaining work
 
