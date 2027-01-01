@@ -56,7 +56,7 @@ impl DevDriver {
         }
         self.refresh_metadata(true).await?;
         let asked_at_ms = now_ms();
-        let at = self.write.fetch_location(&self.database_id).await?;
+        let (at, relay_ms) = self.write.look_location(&self.database_id).await?;
         if at.prefix_epoch != self.progress.prefix_epoch {
             // Another device opened a prefix.
             self.move_to(host, at).await?;
@@ -64,7 +64,12 @@ impl DevDriver {
         }
         let looks = &mut renewals.looks;
         looks
-            .note(host, &self.database_id, at.prefix_epoch, asked_at_ms)
+            .note(
+                host,
+                &self.database_id,
+                at.prefix_epoch,
+                (asked_at_ms, relay_ms),
+            )
             .await?;
         let Some(turn) = self.renewal_turn(host) else {
             return Ok(None);
@@ -88,7 +93,7 @@ impl DevDriver {
             return Ok(None);
         }
         self.open_prefix(host).await?;
-        renewals.opened();
+        renewals.opened(host, &self.database_id, at.prefix_epoch);
         Ok(Some(Duration::ZERO))
     }
 

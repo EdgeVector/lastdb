@@ -131,6 +131,19 @@ impl Admission {
     ) -> Result<A, AdmissionError> {
         self.ask(path, scope, payload, confirmation, None)
             .await?
+            .map(|(answer, _)| answer)
+            .ok_or_else(|| AdmissionError::text("direct R2 admission gave no answer"))
+    }
+
+    /// As [`Self::call`], with the time of the service in milliseconds if the answer has one.
+    pub(super) async fn call_dated<T: Serialize, A: DeserializeOwned>(
+        &self,
+        path: &str,
+        scope: &str,
+        payload: &T,
+    ) -> Result<(A, Option<u64>), AdmissionError> {
+        self.ask(path, scope, payload, false, None)
+            .await?
             .ok_or_else(|| AdmissionError::text("direct R2 admission gave no answer"))
     }
 
@@ -142,7 +155,10 @@ impl Admission {
         payload: &T,
         expected: StatusCode,
     ) -> Result<Option<A>, AdmissionError> {
-        self.ask(path, scope, payload, false, Some(expected)).await
+        let answer = self
+            .ask(path, scope, payload, false, Some(expected))
+            .await?;
+        Ok(answer.map(|(answer, _)| answer))
     }
 
     async fn ask<T: Serialize, A: DeserializeOwned>(
@@ -152,15 +168,15 @@ impl Admission {
         payload: &T,
         confirmation: bool,
         expected: Option<StatusCode>,
-    ) -> Result<Option<A>, AdmissionError> {
+    ) -> Result<Option<(A, Option<u64>)>, AdmissionError> {
         let raw = serde_json::to_vec(payload)
             .map_err(|_| AdmissionError::text("cannot encode direct R2 admission"))?;
         let mut retried = 0;
         loop {
-            let (status, body) = self.send(path, scope, &raw, confirmation).await?;
+            let (status, date, body) = self.send(path, scope, &raw, confirmation).await?;
             if status == StatusCode::OK {
                 return serde_json::from_slice(&body)
-                    .map(Some)
+                    .map(|answer| Some((answer, date)))
                     .map_err(|_| AdmissionError::text("invalid direct R2 admission answer"));
             }
             let answer = serde_json::from_slice::<ErrorAnswer>(&body).ok();
@@ -182,7 +198,7 @@ impl Admission {
         scope: &str,
         raw: &[u8],
         confirmation: bool,
-    ) -> Result<(StatusCode, Vec<u8>), AdmissionError> {
+    ) -> Result<(StatusCode, Option<u64>, Vec<u8>), AdmissionError> {
         let headers = sign_headers(
             &self.signing_key,
             &self.signer,
@@ -208,6 +224,7 @@ impl Admission {
             .await
             .map_err(|_| AdmissionError::text(texts::NO_ADMISSION))?;
         let status = response.status();
+        let date = date_ms(response.headers());
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
@@ -221,8 +238,15 @@ impl Admission {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok((status, body))
+        Ok((status, date, body))
     }
+}
+
+/// The `Date` of an answer in milliseconds. A browser does not show it to the page.
+fn date_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let text = headers.get(reqwest::header::DATE)?.to_str().ok()?;
+    let at = chrono::DateTime::parse_from_rfc2822(text).ok()?;
+    u64::try_from(at.timestamp_millis()).ok()
 }
 
 fn refused(status: StatusCode, answer: Option<ErrorAnswer>) -> AdmissionError {

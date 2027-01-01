@@ -105,9 +105,10 @@ impl Renewals {
         self.ready.take()
     }
 
-    /// The log is on a prefix that this node opened.
-    pub(in crate::log_sync) fn opened(&mut self) {
+    /// The log is on the prefix after `epoch`, and this node opened it.
+    pub(in crate::log_sync) fn opened(&mut self, host: &Host, id: &str, epoch: u64) {
         self.opened = true;
+        self.looks.opened(&host.home, id, epoch);
     }
 
     /// Whether to take the next step to a snapshot now.
@@ -122,7 +123,10 @@ impl Renewals {
             }
             // The node that opened the prefix sends the snapshot. Another one steps in later.
             let seen = *self.moving.get_or_insert_with(Instant::now);
-            return self.opened || seen.elapsed() >= PAUSE;
+            let epoch = turn.progress.prefix_epoch;
+            return self.opened
+                || seen.elapsed() >= PAUSE
+                || self.looks.is_ours(&turn.host.home, turn.id, epoch);
         };
         (self.opened, self.moving) = (false, None);
         // The end of a reader's access waits for a failed attempt, not for a recent snapshot.
