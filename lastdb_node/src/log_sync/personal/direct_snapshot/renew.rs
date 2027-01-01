@@ -1,8 +1,7 @@
 //! Newer snapshots of an owned database.
 //!
 //! One is due when enough was written since the last, when a person asks, or when the access of
-//! a reader ended. The log first
-//! moves to a fresh prefix. Then a turn cuts the database. For the cut alone, new local writes
+//! a reader ended. The log first moves to a fresh prefix. Then a turn cuts the database. For the cut alone, new local writes
 //! wait up to a few seconds while the last log files of this device go up. The upload goes on
 //! beside the turns: writes go to the new log and never wait for it. It sends the files, then
 //! the manifest, then the signed fact that names it. An upload that stops part way leaves the last
@@ -108,6 +107,8 @@ impl Renewals {
     /// The log is on the prefix after `epoch`, and this node opened it.
     pub(in crate::log_sync) fn opened(&mut self, host: &Host, id: &str, epoch: u64) {
         self.opened = true;
+        // The pause after the last cut must not hold back the snapshot of this prefix.
+        (self.hold, self.broke) = (None, false);
         self.looks.opened(&host.home, id, epoch);
     }
 

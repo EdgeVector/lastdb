@@ -243,6 +243,8 @@ def let_in(pub, reader, period_ms):
 
 
 def prove_running_out(pub, guest, period_ms):
+    # Without its note a restarted node leaves an unfinished snapshot to others for a while.
+    snapshot(pub, pub.db)
     past = pub.place(pub.db)
     pub.stop()
     # A folder where the file goes: every write of it fails.

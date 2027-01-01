@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
+from direct_sync_dev_cutoff import cut_off, keep_trying
 from direct_sync_dev_nodes import DirectHome, converge, is_hex, matches, object_kind, wait
 from record_runs import require
 
@@ -375,8 +376,8 @@ def prove_prefix_rotation_and_revocation(proof):
     until = proof.grant(db, revoked.key, "read", 15)
     proof.join(revoked, db)
     converge((revoked,), db, proof.expected[db], (owner,))
+    cut_off(proof, db, until, owner.progress_info(db).get("prefix_epoch", 0))
     restored.node.stop()
-    time.sleep(max(0, until + 2 - time.time()))
     prefix, epoch, files = rotate(proof, db, (owner, member), "first")
     ends = wait("member end file read", lambda: member.reads(proof.locator, db, ("stream_end",)), (owner, member))
     one_behind = rejoin(proof, db, prefix)
@@ -387,9 +388,7 @@ def prove_prefix_rotation_and_revocation(proof):
     rotate(proof, db, (owner, member), "second")
     prefix, last, _ = rotate(proof, db, (owner, member), "third")
     two_behind = rejoin(proof, db, prefix)
-    for _ in range(10):
-        revoked.wake()
-        time.sleep(0.3)
+    keep_trying(revoked)
     return verified(
         {"prefix_rotated": last == epoch + 2, "one_move_behind_read_the_log": not one_behind,
          "two_moves_behind_took_the_snapshot": bool(two_behind),
