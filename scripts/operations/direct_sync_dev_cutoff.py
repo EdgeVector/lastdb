@@ -44,6 +44,15 @@ def keep_trying(reader):
         time.sleep(0.3)
 
 
+def shows_installed(devices, db):
+    """The status of each device says that it installed the snapshot it holds."""
+    def state(device):
+        sync = device.node.call("/api/status")[0]["status"]["cloud_sync"]
+        return sync["databases"].get(db, {}).get("snapshot", {}).get("state")
+
+    return [state(device) for device in devices] == ["installed"] * len(devices)
+
+
 def write_away(device, db):
     """A device stops, writes a note and a file with no relay in reach, and stops again. Returns the new records."""
     device.node.stop()

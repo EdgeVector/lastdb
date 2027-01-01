@@ -104,13 +104,15 @@ pub(super) fn announcement(snapshot: &LatestSnapshot) -> AnnouncementKind {
 }
 
 /// Persist and expose the selected snapshot metadata when `snapshot-known.json` is absent,
-/// names a different manifest, or lacks complete status facts.
-pub(super) fn record_selected(
+/// names a different manifest, or lacks complete status facts. `state` tells how this node came
+/// to a snapshot that it has not recorded yet.
+pub(in crate::log_sync) fn record_selected(
     host: &Host,
     id: &str,
     relay: &str,
     writer_stream: Option<&str>,
     selected: &SelectedSnapshot,
+    state: SnapshotState,
 ) {
     let Ok(existing) = snapshot_known::known_checked(&host.home, id) else {
         tracing::warn!(
@@ -142,7 +144,7 @@ pub(super) fn record_selected(
                 SnapshotState::Published | SnapshotState::Installed
             )
         })
-        .map_or(SnapshotState::Published, |saved| saved.state);
+        .map_or(state, |saved| saved.state);
     let taken_at_ms = same_manifest
         .and_then(|saved| saved.taken_at_ms)
         .unwrap_or_else(now_ms);
@@ -218,6 +220,7 @@ impl First<'_> {
             self.relay,
             Some(self.writer.stream.as_str()),
             &selected,
+            SnapshotState::Published,
         );
         let mut progress = OwnerProgress::from_manifest(&selected.manifest)?;
         progress.prefix.clone_from(&self.progress.prefix);
