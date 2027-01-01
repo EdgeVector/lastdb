@@ -128,12 +128,7 @@ pub(super) fn print_tail(home: &Path) {
         "Telemetry: off (opt-in; run 'lastdb telemetry on' to enable scrubbed crash reports)"
     };
     println!("{telemetry}");
-    let transport = if home.join(lastdb_node::host::R2_MODE).exists() {
-        "Direct Sync"
-    } else {
-        "Relay Sync"
-    };
-    println!("Sync transport: {transport}");
+    println!("Sync transport: Direct Sync");
     if has_record_store_marker(home) {
         println!(
             "Layout: format {HOME_FORMAT} record home (records and blobs stores, snapshot layout 1, typed range keys)"

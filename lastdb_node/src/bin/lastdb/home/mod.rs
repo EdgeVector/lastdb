@@ -44,7 +44,7 @@ pub(crate) struct Args {
     /// Copy owned databases that have members (they get a new id).
     #[arg(long, default_value_t = false)]
     accept_new_id: bool,
-    /// After the copy verifies, erase the old cloud copy of each other owned database.
+    /// Retired flag from the former relay log sync (Direct Sync nodes refuse `--erase-old-backup`).
     #[arg(long, default_value_t = false)]
     erase_old_backup: bool,
     #[arg(long)]

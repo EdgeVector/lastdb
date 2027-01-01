@@ -1,6 +1,6 @@
-//! Presigned blob download (`blob.get`) through [`relay_transfer`], the one downloader of the node
-//! and the relay probe: bounded retries that continue from the bytes on disk, a slow connection
-//! replaced by a fresh one, and SHA-256 verification of the whole blob.
+//! Presigned attachment download (`attachment/get`) through [`relay_transfer`], the one downloader
+//! of the node and the relay probe: bounded retries that continue from the bytes on disk, a slow
+//! connection replaced by a fresh one, and SHA-256 verification of the whole file.
 
 use os_compat::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -84,9 +84,9 @@ fn warn_again(attempt: &DownloadAttempt) {
 }
 
 impl RelayClient {
-    /// Fetch a blob into the file `dest`: `blob.get`, then the presigned
+    /// Fetch an attachment into `dest`: `attachment/get`, then the presigned
     /// download streamed to disk. `dest` appears only when the download is
-    /// `expect_size` bytes and has digest `sha256`.
+    /// `expect_size` bytes and matches `blob_id`.
     pub(in crate::log_sync) async fn blob_get(
         &self,
         database_id: &str,

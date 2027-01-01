@@ -1,5 +1,5 @@
-//! `blob.list` and `blob.drop`: what the relay holds of a database, and the drop of the stored
-//! files that nothing names.
+//! `attachment/list`: what attachments the relay holds of a database, including missing-object
+//! verification on hosted LastDB Cloud endpoints.
 
 use std::collections::BTreeMap;
 

@@ -274,10 +274,10 @@ These exist, and no others:
 
 ## Relay compatibility
 
-There is one relay protocol, 5 (`/relay/v5/`). An append holds exactly one payload,
-either `entries` (frames as base64url text) or `segment`. A segment in a read response
-contains only `segment`. The node and the reference relay speak protocol 5 and no other;
-no earlier protocol is kept.
+There is one relay protocol, 5 (`/relay/v5/`). The node and the reference relay speak protocol 5
+and no other; no earlier protocol is kept. Relay log sync routes (`log/*` and `database/reset`)
+are retired and answer HTTP 426 `upgrade_required` on LastDB Cloud; database sync uses Direct
+Sync (`cloud-log/*`) and file transfers use `attachment/*`.
 
 ## Remaining work
 
@@ -299,7 +299,7 @@ are documented on the LastDB Cloud API. `m/<address>` is write-once (refusal cod
 `GET /m/<hex>` and `GET /d/<hex>` on the environment's `mailbox_origin` (PROD in
 `lastdb_node/environments.json`; DEV in runtime `LASTDB_DEV_ENVIRONMENTS_JSON` /
 `~/.config/lastdb/dev-environments.json`).
-Sync stays on the relay: `log.streams` head listing, then `log.read`.
+Database sync runs on Direct Sync (`cloud-log/*`); mailbox objects carry only app envelopes.
 
 The hosted upload and public read service belongs to the hosted LastDB Cloud service (not in this repository).
 

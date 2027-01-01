@@ -37,15 +37,14 @@ pub(crate) use earnings::{
     developer_bill_credit, developer_earnings, developer_payout, developer_payout_setup,
 };
 
-/// The longest a `--wait` snapshot or sweep waits. A large store uploads for a while.
+/// The longest a `--wait` snapshot request waits. A large store uploads for a while.
 const SNAPSHOT_WAIT: Duration = Duration::from_secs(1800);
 
-/// One kind of request that `/api/v2/backup/snapshot` queues for the sync loop.
+/// One kind of request that `/api/v2/backup/snapshot` receives from the CLI.
 struct Queued {
-    /// True for a sweep (`"sweep": true` in the body), false for a snapshot.
+    /// True for a legacy sweep request (`"sweep": true` in the body), which Direct Sync refuses.
     sweep: bool,
-    /// True for the first snapshot of a copied home that erases the relay copy first
-    /// (`"erase_old_backup": true`).
+    /// True for the retired `--erase-old-backup` flag, which Direct Sync refuses.
     erase: bool,
     /// The name of the command in an error.
     label: &'static str,
@@ -60,22 +59,22 @@ const SNAPSHOT: Queued = Queued {
     erase: false,
     label: "backup snapshot",
     queued: "Queued snapshot of the personal database",
-    late: "the snapshot did not reach the relay in time",
+    late: "the snapshot did not reach LastDB Cloud in time",
 };
 
 const ERASE_AND_SNAPSHOT: Queued = Queued {
     sweep: false,
     erase: true,
     label: "backup snapshot",
-    queued: "Queued: erase the old relay copy of the personal database, then publish this home's first snapshot",
-    late: "the erase and the snapshot did not finish in time",
+    queued: "Queued snapshot of the personal database",
+    late: "the snapshot did not reach LastDB Cloud in time",
 };
 
 const SWEEP: Queued = Queued {
     sweep: true,
     erase: false,
     label: "backup sweep",
-    queued: "Queued a sweep of the relay storage of the personal database; `lastdb status` shows what the relay holds after it",
+    queued: "Queued backup sweep request",
     late: "the sweep did not finish in time",
 };
 

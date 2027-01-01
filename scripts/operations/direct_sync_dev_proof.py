@@ -39,7 +39,7 @@ def require_read_only(reader):
     reader.require_unenrolled()
     require(not reader.transfers("PUT"), "public reader attempted a Direct Sync upload")
     writes = [row for row in reader.relay()
-              if row.get("route") in ("/relay/v5/log/put", "/relay/v5/log/append", FILE_PUT)]
+              if row.get("route") in ("/relay/v5/log/put", FILE_PUT)]
     require(not writes, "public reader sent a relay write request")
 
 

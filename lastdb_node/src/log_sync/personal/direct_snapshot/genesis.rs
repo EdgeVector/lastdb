@@ -154,6 +154,21 @@ impl DevGenesisJournal {
             .map(Some)
             .map_err(|_| "direct R2 genesis journal is malformed".into())
     }
+
+    async fn verified_creation(
+        &self,
+        host: &crate::host::Host,
+        scope: &SnapshotScope<'_>,
+    ) -> Result<mutation_log::SignedEntry, String> {
+        let owned = OwnedDatabase {
+            database_id: self.database_id.clone(),
+            creation_id: self.creation_id.clone(),
+        };
+        let store = host
+            .default_store()
+            .map_err(|_| "missing fixture database")?;
+        scope.verify_staged_creation(&owned, &store).await
+    }
 }
 
 fn final_id(key: &ObjectKey) -> Result<String, String> {
