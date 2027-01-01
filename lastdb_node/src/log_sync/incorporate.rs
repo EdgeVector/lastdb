@@ -52,6 +52,7 @@ use crate::owner_seal::OwnerOpener;
 pub(in crate::log_sync) struct ModerateOutcome {
     pub(in crate::log_sync) renewal_at_ms: Option<u64>,
     pub(in crate::log_sync) inbox_due_at_ms: Option<u64>,
+    pub(in crate::log_sync) access_end_at_ms: Option<u64>,
 }
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
@@ -73,9 +74,12 @@ pub(in crate::log_sync) async fn moderate(ctx: &Ctx<'_>) -> Result<ModerateOutco
     let decided = Box::pin(decide_inbox(ctx)).await;
     let inbox_due_at_ms = decided?;
     let renewal_at_ms = renewed?;
+    // A renewal signed just now puts an end off.
+    let access_end_at_ms = super::access_end::next(&cited::grant_book(&ctx.store).await?);
     Ok(ModerateOutcome {
         renewal_at_ms,
         inbox_due_at_ms,
+        access_end_at_ms,
     })
 }
 

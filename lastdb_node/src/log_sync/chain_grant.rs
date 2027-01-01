@@ -8,7 +8,8 @@
 //! renew it one grant period at a time while renew-until is ahead
 //! ([`super::chain_renewal`]). Removing a member is a grant whose renew-until
 //! is now: renewal stops, and access ends at the current grant end. There is
-//! no revoke and no early end.
+//! no revoke and no early end. Once access ends, the database moves to a place that
+//! the relay no longer names to that reader ([`super::access_end`]).
 
 use std::sync::{Mutex, PoisonError};
 
@@ -224,6 +225,8 @@ async fn author_optional_locked(
             "direct R2 grant registration was not confirmed; the journal retries"
         );
     }
+    // The next turn looks again when a renewal is due and when access ends.
+    super::wake::wake_loop(&id);
     Ok(Some(DatabasesGrantReply {
         database: id,
         entry_id,
