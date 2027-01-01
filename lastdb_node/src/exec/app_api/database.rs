@@ -35,12 +35,17 @@ pub(super) async fn run_in<T>(
 }
 
 /// Serve a local read and let an idle database refresh from its relay in the background.
+///
+/// Direct Sync looks for news of this database: ordinary app reads used to raise only the
+/// relay-paced read signal, which the Direct Sync loop treats as nothing to do. A look is
+/// spaced by [`crate::log_sync::direct_r2`] so a busy reader does not run turn after turn.
 pub(super) async fn run_read<T>(
     selector: Option<&str>,
     host: &Host,
     future: impl Future<Output = Result<T, HostError>>,
 ) -> Result<T, HostError> {
     let database = open(selector, host)?;
+    crate::log_sync::wake_for_refresh(&database.id);
     if database.note_read() {
         crate::log_sync::wake_for_read();
     }
