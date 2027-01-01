@@ -1,5 +1,4 @@
-//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/v2/status`, and the
-//! cloud storage line, from `cloud_sync.sweep`.
+//! The snapshot lines of `lastdb status`, from `cloud_sync.snapshot` of `/api/v2/status`.
 
 use lastdb_api::{StatusCloudSync, StatusSnapshot, StatusSnapshotState};
 
@@ -31,31 +30,6 @@ pub(crate) fn snapshot_lines(sync: &StatusCloudSync) -> Vec<String> {
             lines.push(format!("Snapshot blocked: {message}"));
         }
         _ => {}
-    }
-    lines
-}
-
-/// The line that says what the relay held after the last sweep of this node, beside the size of
-/// the snapshot the sweep kept. A sweep drops every stored file that the newest snapshot and the
-/// entries after it do not name. No line before the first sweep. A second line says why a sweep
-/// that is due waits, when the relay refused its drops.
-pub(crate) fn storage_lines(sync: &StatusCloudSync) -> Vec<String> {
-    let sweep = &sync.sweep;
-    let mut lines = Vec::new();
-    if let (Some(files), Some(bytes), Some(snapshot_files), Some(snapshot_bytes)) = (
-        sweep.cloud_files,
-        sweep.cloud_bytes,
-        sweep.snapshot_files,
-        sweep.snapshot_bytes,
-    ) {
-        lines.push(format!(
-            "Cloud storage: {files} files, {} on the relay after the last sweep (the snapshot it kept: {snapshot_files} files, {})",
-            size(bytes),
-            size(snapshot_bytes),
-        ));
-    }
-    if let Some(message) = &sweep.message {
-        lines.push(format!("Cloud storage sweep waits: {message}"));
     }
     lines
 }

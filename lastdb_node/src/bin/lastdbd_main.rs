@@ -257,8 +257,8 @@ fn run() -> Result<(), String> {
         return print_accepted_home_format().map_err(|e| e.to_string());
     }
     #[cfg(feature = "direct-r2-dev")]
-    if let Some(root) = cli.direct_r2_dev {
-        return lastdb_node::exec::ephemeral_r2::run(&root);
+    if cli.direct_r2_dev.is_some() {
+        return Err("lastdbd --direct-r2-dev is retired; Direct Sync runs in every build".into());
     }
     let home = host::resolve_home(cli.data_dir)?;
     let mut runtime = tokio::runtime::Builder::new_multi_thread();

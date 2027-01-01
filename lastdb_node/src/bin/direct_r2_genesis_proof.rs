@@ -7,7 +7,6 @@ fn run() -> Result<(), String> {
         return Err("explicit offline direct R2 fixture opt-in is required".into());
     }
     let mut args = std::env::args_os().skip(1).peekable();
-    let prepare = args.next_if(|arg| arg == "--prepare-creation").is_some();
     let exchange = args.next_if(|arg| arg == "--exchange").is_some();
     let checkpoint = args.next_if(|arg| arg == "--exchange-checkpoint").is_some();
     let publish = args.next_if(|arg| arg == "--publish-first").is_some();
@@ -23,20 +22,9 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "cannot initialize genesis proof runtime")?;
     runtime.block_on(async {
-        let modes = [prepare, exchange, checkpoint, publish];
+        let modes = [exchange, checkpoint, publish];
         if modes.into_iter().filter(|flag| *flag).count() > 1 {
             return Err("select one DEV operation".into());
-        }
-        if prepare {
-            tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                lastdb_node::log_sync::direct_r2::DevGenesisJournal::prepare_creation(&root),
-            )
-            .await
-            .map_err(|_| "DEV creation preparation timed out")?
-            .map_err(|_| "DEV creation preparation failed")?;
-            println!("Prepared one private DEV creation request offline");
-            return Ok(());
         }
         if exchange || checkpoint {
             let started = std::time::Instant::now();

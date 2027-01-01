@@ -119,17 +119,25 @@ impl DirectWriter {
         &self,
         database: &str,
     ) -> Result<CloudLogLocation, AdmissionError> {
+        self.look_location(database).await.map(|(at, _)| at)
+    }
+
+    /// [`Self::fetch_location`], with the time of the relay in milliseconds if it gave one.
+    pub(in crate::log_sync) async fn look_location(
+        &self,
+        database: &str,
+    ) -> Result<(CloudLogLocation, Option<u64>), AdmissionError> {
         let request = CloudLogLocationRequest {
             database_id: database.to_owned(),
             moving: true,
         };
         request.validate(database)?;
-        let location: CloudLogLocation = self
+        let (location, relay_ms): (CloudLogLocation, _) = self
             .admission
-            .call(CLOUD_LOG_LOCATION_PATH, database, &request, false)
+            .call_dated(CLOUD_LOG_LOCATION_PATH, database, &request)
             .await?;
         location.validate()?;
-        Ok(location)
+        Ok((location, relay_ms))
     }
 
     /// Atomically activate a staged snapshot prefix (owner CAS on `expected_epoch`).

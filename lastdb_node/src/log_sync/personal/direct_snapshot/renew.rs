@@ -1,7 +1,7 @@
 //! Newer snapshots of an owned database.
 //!
-//! One is due when enough was written since the last, or when a person asks. The log first
-//! moves to a fresh prefix. Then a turn cuts the database. For the cut alone, new local writes
+//! One is due when enough was written since the last, when a person asks, or when the access of
+//! a reader ended. The log first moves to a fresh prefix. Then a turn cuts the database. For the cut alone, new local writes
 //! wait up to a few seconds while the last log files of this device go up. The upload goes on
 //! beside the turns: writes go to the new log and never wait for it. It sends the files, then
 //! the manifest, then the signed fact that names it. An upload that stops part way leaves the last
@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 
 use super::{attachment_index, SelectedSnapshot, SnapshotScope};
 use crate::host::Host;
+use crate::log_sync::access_end::Looks;
 use crate::log_sync::chain_grant::now_ms;
 use crate::log_sync::direct_r2::{DevPaths, DirectRead, DirectWriter, OwnerProgress};
 use crate::log_sync::personal::direct_capture::{capture, CapturedOwnerSnapshot};
@@ -68,6 +69,8 @@ pub(in crate::log_sync) struct Turn<'a> {
 pub(in crate::log_sync) struct Renewals {
     last: Option<(Arc<SelectedSnapshot>, Instant)>,
     hold: Option<Instant>,
+    /// The hold follows a failure, not a cut.
+    broke: bool,
     /// This node opened the present prefix, so it sends the snapshot at once.
     opened: bool,
     /// When this node first saw the present prefix without its snapshot.
@@ -77,6 +80,8 @@ pub(in crate::log_sync) struct Renewals {
     ready: Option<Renewal>,
     /// When local writes last waited for a cut.
     paused: Option<Instant>,
+    /// What this node saw of the relay after the access of a reader ended.
+    pub(in crate::log_sync) looks: Looks,
 }
 
 /// A cut to publish on the present prefix.
@@ -99,9 +104,12 @@ impl Renewals {
         self.ready.take()
     }
 
-    /// The log is on a prefix that this node opened.
-    pub(in crate::log_sync) fn opened(&mut self) {
+    /// The log is on the prefix after `epoch`, and this node opened it.
+    pub(in crate::log_sync) fn opened(&mut self, host: &Host, id: &str, epoch: u64) {
         self.opened = true;
+        // The pause after the last cut must not hold back the snapshot of this prefix.
+        (self.hold, self.broke) = (None, false);
+        self.looks.opened(&host.home, id, epoch);
     }
 
     /// Whether to take the next step to a snapshot now.
@@ -109,15 +117,34 @@ impl Renewals {
         if SNAPSHOT.waiting(&turn.host.home, turn.id).is_some() {
             return true;
         }
-        if self.hold.is_some_and(|until| Instant::now() < until) {
-            return false;
-        }
+        let held = self.hold.is_some_and(|until| Instant::now() < until);
         let Some(latest) = turn.latest else {
+            if held {
+                return false;
+            }
             // The node that opened the prefix sends the snapshot. Another one steps in later.
             let seen = *self.moving.get_or_insert_with(Instant::now);
-            return self.opened || seen.elapsed() >= PAUSE;
+            let epoch = turn.progress.prefix_epoch;
+            return self.opened
+                || seen.elapsed() >= PAUSE
+                || self.looks.is_ours(&turn.host.home, turn.id, epoch);
         };
         (self.opened, self.moving) = (false, None);
+        // The end of a reader's access waits for a failed attempt, not for a recent snapshot.
+        if !(held && self.broke) {
+            let epoch = turn.progress.prefix_epoch;
+            match self.looks.move_due(turn.host, turn.id, epoch).await {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(error) => {
+                    self.failed(turn.host, turn.id, &error);
+                    return false;
+                }
+            }
+        }
+        if held {
+            return false;
+        }
         match self.last(turn, latest).await {
             Ok((last, seen)) => due(turn, &last, seen),
             Err(error) => {
@@ -159,6 +186,7 @@ impl Renewals {
     pub(in crate::log_sync) fn failed(&mut self, host: &Host, id: &str, error: &str) {
         tracing::warn!(target: "lastdbd::log_sync", id, %error, "a newer direct R2 snapshot failed");
         self.hold = Some(Instant::now() + PAUSE);
+        self.broke = true;
         if let Some(nonce) = SNAPSHOT.waiting(&host.home, id) {
             SNAPSHOT.fail(&host.home, id, &nonce, error);
         }
@@ -195,6 +223,7 @@ impl Renewals {
         };
         // Lifted when a newer snapshot shows up.
         self.hold = Some(Instant::now() + PAUSE);
+        self.broke = false;
         self.cuts.fetch_add(1, Ordering::AcqRel);
         self.ready = Some(Renewal {
             cut,

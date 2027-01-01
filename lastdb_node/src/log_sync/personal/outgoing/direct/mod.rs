@@ -7,7 +7,7 @@ use std::path::Path;
 use cloud_log_storage::{BundleCursor, WriteTarget};
 use fold_db::storage::disk_backup::accepted::UploadPosition;
 
-use super::{commit_head, confirm, next_batch, position, Ctx};
+use super::{batch_after, commit_head, confirm, next_batch, position, Ctx};
 use crate::log_sync::direct_r2::{DirectWriter, PendingBundle, PreparedBundle, WriteOutcome};
 use crate::log_sync::personal::shared_send;
 use crate::log_sync::publish_state;
@@ -28,7 +28,7 @@ pub(in crate::log_sync::personal) struct DirectUpload<'a> {
     pub(in crate::log_sync::personal) owner: &'a str,
     pub(in crate::log_sync::personal) generation: &'a str,
     pub(in crate::log_sync::personal) read_key: &'a [u8; 32],
-    /// Enrolled DEV relay that serves the ordinary B2 `blob/put` attachment route.
+    /// Relay that serves the attachment routes (`attachment/put`).
     pub(in crate::log_sync::personal) attachment_relay: &'a str,
 }
 
@@ -129,6 +129,27 @@ pub(in crate::log_sync::personal) async fn number_waiting(
         confirm_admitted(ctx, last, batch.after, batch.through).await?;
     }
     Ok(())
+}
+
+/// Put the attachments of each write that waits now on the attachment relay. The writes stay in
+/// the spool. Returns the last one that was looked at.
+pub(in crate::log_sync) async fn put_waiting_files(
+    ctx: &Ctx<'_>,
+    attachment_relay: &str,
+) -> Result<u64, String> {
+    let through = ctx.runtime.accepted_status().head;
+    let mut after = position(ctx).await?.spool_through;
+    while after < through {
+        let Some(batch) = batch_after(ctx, after).await? else {
+            break;
+        };
+        if !batch.files.is_empty() {
+            let client = RelayClient::for_host(ctx.host, attachment_relay)?;
+            attach::put_files(ctx, &client, &batch).await?;
+        }
+        after = batch.through;
+    }
+    Ok(after)
 }
 
 /// Durable staging inputs for one file.

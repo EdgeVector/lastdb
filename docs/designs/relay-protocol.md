@@ -1,9 +1,12 @@
 # LastDB relay protocol (open)
 
-Status: built. The reference relay in this repository and the LastDB Cloud relay
-(DEV and PROD) serve it. First written as a design on 2026-11-19; `log.streams`,
-the `snapshot` entry and `log.trim` were added on 2026-11-22 and 2026-11-23, `blob.list`
-and `blob.drop` on 2026-11-24.
+Status: active for attachments (`attachment/*`, with `blob/*` kept for earlier nodes),
+named-member checks (`database/named`), and owner inventory (`account/databases`).
+Relay log sync (`log/append`, `log/read`, `log/streams`, `log/changed`, `log/trim`, and
+`database/reset`) is retired: LastDB syncs over Direct Sync (`cloud-log/*`), `reference_relay`
+no longer mounts those routes, and LastDB Cloud answers them with HTTP **426**
+`upgrade_required`. The sections below retain the historical wire semantics for the frozen
+`relay_protocol` v5 OpenAPI schemas until those types are retired.
 
 > **Non-normative behavioral guide.** The canonical wire contract lives in code under
 > `contracts/relay_protocol` and `contracts/mutation_log` (current revision: `1.7`).
@@ -113,8 +116,10 @@ POST /relay/v5/log/changed
 ```
 
 The node signs `attachment/*` for files. `blob/*` stays served as the earlier name of the same
-file routes, for earlier nodes. A live room asks `database/named`.
-`database/named` answers from grants and does not list stream heads.
+file routes, for earlier nodes. A live room asks `database/named` (which answers from grants and
+does not list stream heads). `log/append`, `log/read`, `log/streams`, `log/changed`, `log/trim`,
+and `database/reset` are retired in favor of Direct Sync (`cloud-log/*`) and answer **426**
+`upgrade_required` on LastDB Cloud.
 
 There is one protocol, `relay_protocol::PROTOCOL` (`"5"`), under `/relay/v5/`. The LastDB node
 and the reference relay of this repository speak it and no other.

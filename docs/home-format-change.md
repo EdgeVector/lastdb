@@ -264,29 +264,22 @@ home has a new id, so its first backup does not meet the old one, and nothing is
 backup stays in storage. Once Relay v1 retires, a client that requires v1 cannot access that backup through LastDB Cloud.
 Keep the local source home and verify a restore from the new backup.
 
-For a move between two later formats: if the old home backs up to LastDB Cloud, the new home takes over that backup
-once, after the copy and before it writes anything new:
+For a move between two later formats: if the old home backs up to LastDB Cloud, publish a fresh
+Direct Sync snapshot on the new home once, after the copy and before writing anything new:
 
-1. Stop the old home for good (step 8). It must not write to the relay again.
+1. Stop the old home for good (step 8). It must not write to LastDB Cloud again.
 2. Start the new home with its cloud connection (step 9), then run:
 
    ```bash
-   lastdb cloud snapshot --erase-old-backup --wait
+   lastdb cloud snapshot --wait
    ```
 
-   The new home erases the old home's copy on the relay and publishes its own
-   first snapshot. Until you run it, the node reports `cannot publish an initial
-   snapshot: the relay already holds device streams for this personal database`.
-3. Check `lastdb status`: the `Cloud sync` line shows the new snapshot.
+   Direct Sync publishes the new home's snapshot and automatically removes superseded snapshots.
+   (`--erase-old-backup` belonged to the retired relay log sync and is refused under Direct Sync.)
+3. Check `lastdb status`: the `Snapshot` line shows the new snapshot.
 
-CAUTION: the erase cannot be undone. After it, the old backup is gone; the
-recovery phrase restores the new home's backup. Keep the old home folder (see
-"Going back") until a restore of the new backup works for you.
-
-The new home speaks relay protocol 5 (`/relay/v5/`). A relay that does not
-serve protocol 5 answers `426 upgrade_required` and leaves the old backup unchanged. It applies to the personal
-database only: a shared database is never erased this way. If anything stops
-you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
+Keep the old home folder (see "Going back") until a restore of the new backup works for you. If
+anything stops you, [open an issue](https://github.com/EdgeVector/lastdb/issues/new/choose).
 
 ### Other owned databases and the cloud
 
@@ -295,25 +288,9 @@ The steps above handle the default database. Every other owned database has a ne
 - **New backup.** Each copied database publishes its own first snapshot on the new home. After step 9, run
   `lastdb cloud snapshot --database <name> --wait` for each one and check `lastdb status`. That makes
   sure the database is backed up before you rely on a restore.
-- **For legacy recovery clients only.** Once every owned snapshot succeeds, run `lastdb cloud snapshot --wait`
-  for the personal database. Keep the new ids in the private `copy` report for explicit restore with
-  `lastdb cloud restore ... --database <id>` if the personal snapshot predates the inventory.
-- **Erase the old copies.** `--erase-old-backup` on `lastdb home copy` erases the LastDB Cloud copy of each other
-  database under its old id. The new home cannot do this (the copy has a new id), so the old node does it, and it
-  does it last: after every database is copied and compared record by record. Run it while the old node still runs:
-
-  ```bash
-  "$BIN/lastdb" home copy --source-socket "$SRC" --target-socket "$DST" --files-dir "$FILES" \
-    --erase-old-backup --report "$HOME/home-copy-report.json"
-  ```
-
-  The program prints `ERASED` for each old copy it erased and `KEPT` for each one it did not. `--report` lists
-  both (`erased_old_databases`, `kept_old_databases`). An erased database stops syncing on the old node, so it
-  cannot be read there any more. The erase cannot be undone; the copy on the new home is the one that remains.
-- **A shared database keeps its old copy.** If you copied a database that has members with `--accept-new-id`, its
-  old copy is kept, because the members still read it. Remove it after they have moved to the new database.
-- **Old nodes and relays.** An old node without erase support refuses with
-  `the source node is too old`. If the relay no longer serves that node's protocol, it cannot
-  erase the old backup either. The copy is complete in both cases and the old backup remains stored.
+- **Retire unneeded old ids.** Under Direct Sync there is no relay log copy to erase with `--erase-old-backup`.
+  Once you have verified the new home (and, for any shared database copied with `--accept-new-id`, after
+  its members have moved to the new database), you can schedule deletion of an old cloud database id with
+  `lastdb cloud databases --delete <old-id> --confirm <old-id>`.
 
 Homes with no cloud connection can follow every step above.

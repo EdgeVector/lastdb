@@ -98,7 +98,7 @@ async fn register_if_granted(
     let (held, _) = personal::held(host, id, store).await?;
     if !held.write && !held.propose {
         // Read-only members poll without registering a writer stream.
-        return driver.admit_reader().await;
+        return driver.admit_reader(host).await;
     }
     let author = crate::database_author::of(&host.home, id).ok_or("missing local author")?;
     let identity = author.identity();

@@ -86,18 +86,21 @@ pub(super) async fn next_batch(ctx: &Ctx<'_>) -> Result<Option<Batch>, String> {
     if position.seq != position.spool_through {
         return Err("the spool and the stream of this device number a write differently".into());
     }
-    let status = ctx.runtime.accepted_status();
-    if status.gap {
+    let held = ctx.own_head().await?.map_or(0, |head| head.seq);
+    if held < position.seq && ctx.runtime.accepted_status().head > position.spool_through {
+        return Err("the own stream head is behind the spool position".into());
+    }
+    batch_after(ctx, position.spool_through).await
+}
+
+/// The entries of the spool that follow `after`, as many as fit in a batch.
+async fn batch_after(ctx: &Ctx<'_>, after: u64) -> Result<Option<Batch>, String> {
+    if ctx.runtime.accepted_status().gap {
         return Err("local capture has a gap".into());
     }
-    let after = position.spool_through;
     let page = blocking(ctx, move |runtime, _| runtime.accepted_prefix(after, PAGE)).await?;
     if page.items.is_empty() {
         return Ok(None);
-    }
-    let held = ctx.own_head().await?.map_or(0, |head| head.seq);
-    if held < position.seq {
-        return Err("the own stream head is behind the spool position".into());
     }
     let mut batch = Batch {
         after,

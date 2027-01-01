@@ -1,10 +1,10 @@
-//! Moving a blob between a file and the relay without holding it in memory.
+//! Moving an attachment between a file and the relay without holding it in memory.
 //!
-//! `blob.put` streams the file to the presigned upload URL in chunks via
-//! positional reads (`read_at`). `blob.get` (in [`download`]) streams the
+//! `attachment/put` streams the file to the presigned upload URL in chunks via
+//! positional reads (`read_at`). `attachment/get` (in [`download`]) streams the
 //! presigned download into a part file next to the destination, hashing as the
 //! bytes pass, and renames it into place only when the size and SHA-256 match.
-//! Memory use does not depend on the size of the blob.
+//! Memory use does not depend on the size of the attachment.
 //!
 //! A transfer fails when the connection stalls, not when it is slow. A download also replaces a
 //! connection that trickles and continues at the same byte (see [`relay_transfer`], the one
@@ -42,7 +42,7 @@ impl RelayClient {
             || crate::cloud::is_loopback_http_url(base)
     }
 
-    /// Put the file at `source` on the relay: `blob.put` begin, the presigned
+    /// Put the file at `source` on the relay: `attachment/put` begin, the presigned
     /// upload streamed from the file, commit.
     pub(super) async fn blob_put(
         &self,

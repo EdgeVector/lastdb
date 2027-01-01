@@ -16,6 +16,7 @@ use fold_db::storage::disk_pack::WritePause;
 use super::super::{facts, AdmissionError, OwnerTurn};
 use super::DevDriver;
 use crate::host::Host;
+use crate::log_sync::chain_grant::now_ms;
 use crate::log_sync::personal::direct_snapshot::renew::{
     busy, select, Renewal, Renewals, Turn, AGAIN,
 };
@@ -54,12 +55,22 @@ impl DevDriver {
             return Ok(Some(AGAIN));
         }
         self.refresh_metadata(true).await?;
-        let at = self.write.fetch_location(&self.database_id).await?;
+        let asked_at_ms = now_ms();
+        let (at, relay_ms) = self.write.look_location(&self.database_id).await?;
         if at.prefix_epoch != self.progress.prefix_epoch {
             // Another device opened a prefix.
             self.move_to(host, at).await?;
             return Ok(Some(Duration::ZERO));
         }
+        let looks = &mut renewals.looks;
+        looks
+            .note(
+                host,
+                &self.database_id,
+                at.prefix_epoch,
+                (asked_at_ms, relay_ms),
+            )
+            .await?;
         let Some(turn) = self.renewal_turn(host) else {
             return Ok(None);
         };
@@ -81,8 +92,14 @@ impl DevDriver {
         if !renewals.wanted(&turn).await {
             return Ok(None);
         }
-        self.open_prefix(host).await?;
-        renewals.opened();
+        if let Err(error) = self.open_prefix(host).await {
+            // Another device may have opened one first.
+            if self.sync_prefix(host).await? {
+                return Ok(Some(Duration::ZERO));
+            }
+            return Err(error.into());
+        }
+        renewals.opened(host, &self.database_id, at.prefix_epoch);
         Ok(Some(Duration::ZERO))
     }
 

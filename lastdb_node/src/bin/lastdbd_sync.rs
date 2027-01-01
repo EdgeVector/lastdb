@@ -5,7 +5,7 @@
     version = env!("FOLDDB_BUILD_VERSION")
 )]
 struct Cli {
-    /// Stage one disposable DEV writer in a new directory and wait for approval.
+    /// Retired; Direct Sync runs in every build.
     #[cfg(feature = "direct-r2-dev")]
     #[arg(long, conflicts_with_all = ["data_dir", "socket_path", "accepted_home_format"])]
     direct_r2_dev: Option<PathBuf>,
