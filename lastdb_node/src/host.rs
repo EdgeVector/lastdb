@@ -147,6 +147,14 @@ impl Host {
         // Every database the registry names opens here, with the one open, before anything
         // is served. One that does not open stays in the table with its cause: the node
         // starts and serves the others.
+        for row in owned.rows() {
+            databases::swap::recover(&owned::Tables::data_dir(home, &row.id)).map_err(|error| {
+                format!(
+                    "the store of database {} cannot be put back: {error}",
+                    row.id
+                )
+            })?;
+        }
         let listed = databases::entries(home, &owned, sent);
         let databases = databases::Table::new(owned.default_id(), None);
         for (id, entry) in listed {

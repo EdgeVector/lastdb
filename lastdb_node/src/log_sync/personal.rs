@@ -50,6 +50,7 @@ mod file_store;
 pub(in crate::log_sync) mod incoming;
 mod incoming_kinds;
 mod outgoing;
+pub(in crate::log_sync) use outgoing::direct::put_waiting_files;
 mod permission;
 mod restore;
 mod shared_send;

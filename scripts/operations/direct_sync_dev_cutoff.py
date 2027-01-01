@@ -1,10 +1,11 @@
-"""The end of a reader's access in the Direct Sync proof of owner devices."""
+"""Devices that are away while the log of a database moves, and readers whose access ends."""
 from __future__ import annotations
 
 import time
 
-from direct_sync_dev_nodes import wait
+from direct_sync_dev_nodes import SCHEMA, wait
 from record_runs import require
+import v1_records as v1
 
 
 def cut_off(proof, db, until, before):
@@ -41,3 +42,27 @@ def keep_trying(reader):
     for _ in range(10):
         reader.wake()
         time.sleep(0.3)
+
+
+def write_away(device, db):
+    """A device stops, writes a note and a file with no relay in reach, and stops again. Returns the new records."""
+    device.node.stop()
+    if not device.local:
+        return {}
+    relay = device.node.environment["LASTDB_RELAY_URL"]
+    device.node.environment["LASTDB_RELAY_URL"] = "http://127.0.0.1:9"
+    device.start()
+    source = device.node.root / "written-away.bin"
+    source.write_bytes(b"synthetic file written with no relay in reach")
+    try:
+        device.write_note(db, "note-away", "written-away")
+        item = v1.create_item(SCHEMA, {"hash": "file-away"}, {"id": "file-away", "note": "file"}, database=db,
+                              file={"path": str(source), "media_type": "application/octet-stream"})
+        reply = device.node.call("/app/write", v1.contract.write_request([item]))[0]
+        require(reply.get("status") == "applied", "a write with no relay in reach was not applied")
+        require(not device.drained(db), "a write left the device with no relay in reach")
+    finally:
+        source.unlink(missing_ok=True)
+        device.node.stop()
+        device.node.environment["LASTDB_RELAY_URL"] = relay
+    return {"note-away": ("written-away", device.key), "file-away": ("file", device.key)}

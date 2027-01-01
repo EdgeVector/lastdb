@@ -3,17 +3,14 @@
 use std::fs;
 use std::io;
 
-use cloud_log_storage::{CloudLogLocation, OwnedDatabase, SnapshotCursor, SnapshotPlace};
-use fold_db::storage::disk_backup::accepted::OwnStream;
-use mutation_log::NodeKey;
+use cloud_log_storage::{CloudLogLocation, SnapshotCursor, SnapshotPlace};
 
 use super::super::reader::snapshot;
 use super::super::registration::Registration;
 use super::super::AdmissionError;
 use super::tail::Tail;
 use super::DevDriver;
-use crate::host::{databases, Host};
-use crate::log_sync::personal::direct_snapshot::{files, SelectedSnapshot};
+use crate::host::Host;
 
 /// Where the last complete snapshot is.
 pub(super) fn last_snapshot(at: &CloudLogLocation) -> SnapshotPlace {
@@ -147,157 +144,6 @@ impl DevDriver {
         Ok(())
     }
 
-    /// Stage and atomically adopt a snapshot when the logs this device still needed are gone.
-    /// Refuses if local unpushed writes are still in the spool so no local edits are lost.
-    async fn reinstall_from_snapshot(
-        &self,
-        host: &Host,
-        new_prefix: &str,
-        prefix_epoch: u64,
-        selected: &SelectedSnapshot,
-    ) -> Result<(), AdmissionError> {
-        let id = self.database_id.as_str();
-        let Some(database) = host.databases.get(id) else {
-            return Err(AdmissionError::text(
-                "direct R2 database is not open while catching up from rotated snapshot",
-            ));
-        };
-        let status = database.store.db_ops().native_runtime().accepted_status();
-        if status.head > status.acked {
-            return Err(AdmissionError::text(
-                "direct R2 rotated snapshot is ahead of local store with unpushed local writes",
-            ));
-        }
-        let row = host
-            .owned
-            .row_of(id)
-            .ok_or_else(|| AdmissionError::text("direct R2 database missing from registry"))?;
-        let entry = databases::Entry::of_registry(
-            &host.home,
-            &row,
-            id == host.owned.default_id(),
-            true,
-            false,
-        )
-        .map_err(AdmissionError::from)?;
-        let staging = entry
-            .folder
-            .with_file_name(format!("{id}.prefix-stage-{prefix_epoch}"));
-        let _ = fs::remove_dir_all(&staging);
-        let owned_db = OwnedDatabase {
-            database_id: id.to_owned(),
-            creation_id: selected.latest.creation_id.clone(),
-        };
-        files::stage_with_key_at(
-            &self.read,
-            self.write.owner_locator(),
-            Some(new_prefix),
-            &self.content_key,
-            &owned_db,
-            selected,
-            &staging,
-        )
-        .await
-        .map_err(AdmissionError::from)?;
-
-        let backup = entry
-            .folder
-            .with_file_name(format!("{id}.prefix-old-{prefix_epoch}"));
-        let _ = fs::remove_dir_all(&backup);
-        host.databases.hold(id);
-        let evicted = host.databases.evict_held(
-            id,
-            "catching up from rotated Direct Sync snapshot".to_owned(),
-        );
-        // Re-establish the hold after eviction so no requests reach the replacement until
-        // snapshot adoption finishes.
-        host.databases.hold(id);
-        let own = match evicted {
-            Some(old) => {
-                let live_status = old.store.db_ops().native_runtime().accepted_status();
-                let own_stream = self.capture_own_stream(&old.store, live_status.acked).await;
-                let _ = old.store.shutdown().await;
-                if live_status.head > live_status.acked {
-                    let _ = fs::remove_dir_all(&staging);
-                    let _ = Box::pin(host.install_restored(entry)).await;
-                    host.databases.release(id);
-                    return Err(AdmissionError::text(
-                        "direct R2 local writes arrived during snapshot catch-up; aborting swap",
-                    ));
-                }
-                own_stream
-            }
-            None => None,
-        };
-        self.swap_and_adopt(host, &entry, &staging, &backup, selected, own)
-            .await?;
-        tracing::info!(
-            target: "lastdbd::log_sync",
-            id,
-            epoch = prefix_epoch,
-            "direct R2 caught up offline device from rotated snapshot"
-        );
-        Ok(())
-    }
-
-    async fn capture_own_stream(
-        &self,
-        store: &fold_db::fold_db_core::FoldDB,
-        sent: u64,
-    ) -> Option<OwnStream> {
-        let head = store.mutation_manager().local_stream_head().await.ok()??;
-        if head.seq == 0 {
-            return None;
-        }
-        Some(OwnStream {
-            head,
-            sent,
-            unsent: Vec::new(),
-        })
-    }
-
-    async fn swap_and_adopt(
-        &self,
-        host: &Host,
-        entry: &databases::Entry,
-        staging: &std::path::Path,
-        backup: &std::path::Path,
-        selected: &SelectedSnapshot,
-        own: Option<OwnStream>,
-    ) -> Result<(), AdmissionError> {
-        let id = entry.id.as_str();
-        let outcome: Result<(), String> = async {
-            swap_store_dirs(&entry.folder, staging, backup)?;
-            Box::pin(host.install_restored(entry.clone())).await?;
-            let new_db = host
-                .databases
-                .get(id)
-                .ok_or("reinstalled direct R2 store is not open")?;
-            let owner_node = NodeKey::from_bytes(self.owner_verify.to_bytes());
-            let creation =
-                snapshot::adopt_with_own(&new_db.store, id, owner_node, selected, own).await?;
-            if let Some(author) = crate::database_author::of(&host.home, id) {
-                author.bind_creation_entry(&creation)?;
-            }
-            Ok(())
-        }
-        .await;
-        if let Err(error) = outcome {
-            if let Some(bad) = host.databases.evict_held(id, error.clone()) {
-                let _ = bad.store.shutdown().await;
-            }
-            host.databases.hold(id);
-            let _ = restore_backup_dir(&entry.folder, backup);
-            let _ = fs::remove_dir_all(staging);
-            let _ = Box::pin(host.install_restored(entry.clone())).await;
-            host.databases.release(id);
-            return Err(AdmissionError::from(error));
-        }
-        let _ = fs::remove_dir_all(backup);
-        host.databases.release(id);
-        Ok(())
-    }
-
     fn registration_journal(&self) -> std::path::PathBuf {
         super::super::paths::registration_for_cursor(&self.paths.cursor_file)
     }
@@ -344,29 +190,4 @@ pub(super) fn remove_if_exists(path: &std::path::Path) -> Result<(), AdmissionEr
             "cannot clear stale direct R2 journal after prefix rotation",
         )),
     }
-}
-
-fn swap_store_dirs(
-    live: &std::path::Path,
-    staging: &std::path::Path,
-    backup: &std::path::Path,
-) -> Result<(), String> {
-    if live.exists() {
-        fs::rename(live, backup).map_err(|_| "cannot move existing store aside for snapshot")?;
-    }
-    if fs::rename(staging, live).is_err() {
-        let _ = restore_backup_dir(live, backup);
-        return Err("cannot install staged rotated snapshot".into());
-    }
-    Ok(())
-}
-
-fn restore_backup_dir(live: &std::path::Path, backup: &std::path::Path) -> io::Result<()> {
-    if backup.exists() {
-        if live.exists() {
-            fs::remove_dir_all(live)?;
-        }
-        fs::rename(backup, live)?;
-    }
-    Ok(())
 }
