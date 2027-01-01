@@ -106,11 +106,12 @@ impl DevDriver {
     ) -> Result<(), String> {
         let id = entry.id.as_str();
         let runtime = old.store.db_ops().native_runtime();
+        // Before anything is read, so that a write at any time after it is seen below.
+        let head = runtime.accepted_status().head;
         let carried = {
             let ctx = context(host, &old).await?;
             Carried::take(&ctx, (&entry.folder, &swap.kept()), files_through).await
         };
-        let head = runtime.accepted_status().head;
         let closed = old.store.shutdown().await;
         let carried = carried?;
         closed.map_err(|error| format!("the store did not close for the catch-up: {error}"))?;
