@@ -142,8 +142,12 @@ impl DevDriver {
     }
 
     /// Read-only shared database: refresh navigation without announcing a writer.
-    pub(super) async fn admit_reader(&mut self) -> Result<(), String> {
-        self.refresh_metadata(true).await
+    /// Follows a prefix move when the stored place no longer holds `latest`.
+    pub(super) async fn admit_reader(&mut self, host: &Host) -> Result<(), String> {
+        match self.refresh_metadata(true).await {
+            Ok(()) => Ok(()),
+            Err(error) => self.follow_current_prefix(host, error).await,
+        }
     }
 
     /// A fresh restore registers just its own stream. The initial snapshot

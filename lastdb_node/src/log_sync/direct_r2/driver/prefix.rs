@@ -32,6 +32,23 @@ impl DevDriver {
         self.move_to(host, at).await
     }
 
+    /// After a failed metadata refresh at enroll time, follow the current prefix or
+    /// report that this node is no longer a member.
+    pub(super) async fn follow_current_prefix(
+        &mut self,
+        host: &Host,
+        error: String,
+    ) -> Result<(), String> {
+        match self.sync_prefix(host).await {
+            Ok(true) => self.refresh_metadata(true).await,
+            Ok(false) => Err(error),
+            Err(moved) if moved.is_forbidden() => {
+                Err(super::super::texts::NO_LONGER_MEMBER.to_owned())
+            }
+            Err(moved) => Err(moved.into()),
+        }
+    }
+
     /// Go one prefix on, or start again from the last snapshot when the logs in between are
     /// gone.
     pub(super) async fn move_to(

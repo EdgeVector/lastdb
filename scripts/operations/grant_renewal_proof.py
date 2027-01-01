@@ -11,11 +11,12 @@ proof runs in minutes:
    the first grant end has passed, the member still receives a new record and its
    write is applied on its own stream, so the relay still serves it.
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
-   from the next period the member holds `read` and its write is refused.
+   from the next period the member holds `read` and its write is refused. A stopped
+   reader then restarts after the owner snapshots and follows the new prefix.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
-   member leaves the grants within one period. The next snapshot moves the
-   database to a new place that the relay does not name to the member, so a
-   record written after it does not reach the member.
+   member leaves the grants within one period. The owner's node then snapshots on
+   its own so the database moves to a new place the relay does not name to the
+   member, and a record written after that move does not reach them.
 
 A failure prints each node's sync status and log warnings.
 """
@@ -108,23 +109,53 @@ def prove(pub, member, period_ms):
     OUTCOMES["role_change_ms"] = now_ms() - changed
     print(f"3. role change to read applied after the write grant ended; the member's write refused {status}", flush=True)
 
+    before_reader = pub.place(pub.db)
+    member.stop()
+    pub.node.call("/api/v2/backup/snapshot", {"database": pub.db})
+    wait("snapshot while the reader is stopped",
+         lambda: pub.place(pub.db) not in (None, before_reader))
+    pub.put("while-stopped", "missed")
+    wait("the relay to hold while-stopped", lambda: uploaded(pub.node, pub.db))
+    member.start()
+    wait("restarted reader follows the new prefix",
+         lambda: member.place(member.db) == pub.place(pub.db))
+    wait("restarted reader holds while-stopped", lambda: member.row("while-stopped"))
+    OUTCOMES["reader_restored_prefix"] = member.place(member.db)
+    print("3b. stopped reader restarted after the owner snapshot and followed the new prefix", flush=True)
+
+    before = pub.place(pub.db)
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
     end = removed["until_ms"]
     require(removed.get("renew_until_ms", end + 1) <= now_ms(), f"remove_member reply {removed!r}")
     require(end <= now_ms() + period_ms, f"access after removal ends past one period: {removed!r}")
     wait("the member to leave the grants", lambda: member_grant(pub, member.key) is None,
          seconds=period_s + MARGIN_S)
-    before = pub.place(pub.db)
-    pub.node.call("/api/v2/backup/snapshot", {"database": pub.db})
-    wait("the snapshot in a new place", lambda: pub.place(pub.db) not in (None, before))
+    wait("automatic cutoff snapshot after the grant ended",
+         lambda: pub.place(pub.db) not in (None, before),
+         seconds=period_s + MARGIN_S * 3)
     pub.put("after-removal", "removed")
     wait("the relay to hold the record", lambda: uploaded(pub.node, pub.db))
-    for _ in range(MARGIN_S):
+
+    def still_cut_off():
         member.wake()
-        time.sleep(1)
-    require(member.row("after-removal") is None, "a record written after the move reached the removed member")
+        require(member.row("after-removal") is None,
+                "a record written after the move reached the removed member")
+        return member.place(member.db) != pub.place(pub.db)
+
+    wait("removed member stays off the new place", still_cut_off, seconds=MARGIN_S * 2)
+    member.stop()
+    member.start()
+
+    def no_longer_a_member():
+        member.wake()
+        sync = member.node.call("/api/status")[0]["status"]["cloud_sync"]
+        return "no longer a member" in json.dumps(sync)
+
+    wait("restarted removed member reports no longer a member", no_longer_a_member,
+         seconds=MARGIN_S * 3)
     OUTCOMES["removed_end_ms"] = end
-    print("4. after remove_member the member left the grants within one period; after the next snapshot it receives nothing",
+    print("4. after remove_member the member left the grants; the owner snapshotted on its own, "
+          "the member received nothing, and a restart reports no longer a member",
           flush=True)
 
 

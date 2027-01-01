@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::host::Host;
-use crate::log_sync::direct_r2::AdmissionError;
+use crate::log_sync::direct_r2::{texts, AdmissionError};
 use crate::log_sync::personal;
 
 pub(super) const HOLD: Duration = Duration::from_secs(600);
@@ -30,6 +30,9 @@ pub(super) fn report_error(host: &Host, id: &str, head: u64, acked: u64, reason:
 pub(super) fn refusal(error: &AdmissionError, prior: Option<Duration>) -> (String, Duration) {
     if error.message == DISCONNECTED {
         return (error.message.clone(), HOLD);
+    }
+    if error.message == texts::NO_LONGER_MEMBER {
+        return (texts::NO_LONGER_MEMBER.to_owned(), HOLD);
     }
     if error.is_payment() || error.is_retired() {
         return (personal::normalize_error(&error.message), HOLD);

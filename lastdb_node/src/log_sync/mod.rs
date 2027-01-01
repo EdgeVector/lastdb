@@ -27,6 +27,7 @@ pub(crate) mod chain_error;
 pub(crate) mod chain_grant;
 pub(crate) mod chain_read;
 mod chain_renewal;
+mod cutoff_snapshot;
 mod database_locks;
 pub mod direct_r2;
 pub(crate) mod grant_operation;

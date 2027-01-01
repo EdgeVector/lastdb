@@ -21,4 +21,6 @@ pub(in crate::log_sync) const UNREACHABLE: [&str; 6] = [
 pub(in crate::log_sync) const READ_DENIED: &str = "direct R2 read denied; not a genuine miss";
 pub(in crate::log_sync) const NO_GRANT: &str =
     "waiting for a grant: this node may not read the database";
+pub(in crate::log_sync) const NO_LONGER_MEMBER: &str =
+    "no longer a member: this node may not read the database";
 pub(in crate::log_sync) const NO_LOCATOR: &str = "direct R2 share link is missing an owner locator";

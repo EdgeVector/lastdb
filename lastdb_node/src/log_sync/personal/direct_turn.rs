@@ -336,12 +336,16 @@ fn moderate_wait(
     outcome: &crate::log_sync::incorporate::ModerateOutcome,
 ) -> Option<std::time::Duration> {
     let now = crate::log_sync::chain_grant::now_ms();
-    [outcome.inbox_due_at_ms, outcome.renewal_at_ms]
-        .into_iter()
-        .flatten()
-        .filter(|&due| due > now)
-        .map(|due| std::time::Duration::from_millis(due - now))
-        .min()
+    [
+        outcome.inbox_due_at_ms,
+        outcome.renewal_at_ms,
+        outcome.cutoff_at_ms,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|&due| due > now)
+    .map(|due| std::time::Duration::from_millis(due - now))
+    .min()
 }
 
 pub(in crate::log_sync) fn write_progress(path: &Path, bytes: &[u8]) -> Result<(), String> {
