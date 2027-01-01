@@ -59,7 +59,9 @@ fn run(bytes: &[u8]) -> Result<Value, String> {
     let op = req.text("op")?;
     match op.as_str() {
         "open" => open(&req),
+        "open_direct" => open_direct(&req),
         "restore" => restore(&req),
+        "restore_direct" => restore_direct(&req),
         "close" => close(),
         _ => {
             let node = held().clone().ok_or("no node is open")?;
@@ -72,10 +74,24 @@ fn run(bytes: &[u8]) -> Result<Value, String> {
 }
 
 /// Open a home. A node already open is closed first: a page has no file locks, so two open
-/// nodes would write the same files.
+/// nodes would write the same files. Fresh homes already use Direct Sync; pass the cloud
+/// API or a loopback relay. For an explicit read origin, use [`open_direct`].
 fn open(req: &Request) -> Result<Value, String> {
     close_held()?;
     let node = lastdb_ffi::Node::open(req.text("dir")?, req.optional("relay"))
+        .map_err(|error| error.to_string())?;
+    *held() = Some(node);
+    Ok(json!(true))
+}
+
+/// Open a Direct Sync home with an explicit read origin (`read_origin`), matching
+/// `lastdb_ffi::Node::open_direct_r2`. `relay` is the cloud API or a loopback relay.
+fn open_direct(req: &Request) -> Result<Value, String> {
+    close_held()?;
+    let config = lastdb_ffi::DirectR2DevConfig {
+        read_origin: req.text("read_origin")?,
+    };
+    let node = lastdb_ffi::Node::open_direct_r2(req.text("dir")?, req.optional("relay"), config)
         .map_err(|error| error.to_string())?;
     *held() = Some(node);
     Ok(json!(true))
@@ -87,6 +103,21 @@ fn restore(req: &Request) -> Result<Value, String> {
         &req.text("dir")?,
         &req.text("relay")?,
         &req.strings("databases"),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(json!(true))
+}
+
+/// Restore through Direct Sync with an explicit read origin, matching
+/// `lastdb_ffi::restore_from_recovery_phrase_direct_r2`.
+fn restore_direct(req: &Request) -> Result<Value, String> {
+    let config = lastdb_ffi::DirectR2DevConfig {
+        read_origin: req.text("read_origin")?,
+    };
+    lastdb_ffi::restore_from_recovery_phrase_direct_r2(
+        req.text("phrase")?,
+        &req.text("dir")?,
+        config,
     )
     .map_err(|error| error.to_string())?;
     Ok(json!(true))
