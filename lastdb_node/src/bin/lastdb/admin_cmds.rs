@@ -165,13 +165,13 @@ pub(super) fn status(
             println!("{}", super::status_lines::commit_log_line(log));
         }
         super::status_lines::print_local(warm.as_ref(), status_val.as_ref());
-        print_cloud_sync_lines(&home, cloud_sync.as_ref());
+        print_cloud_sync_lines(cloud_sync.as_ref());
         super::status_lines::print_tail(&home);
     }
     Ok(running)
 }
 
-fn print_cloud_sync_lines(home: &Path, cloud_sync: Option<&StatusCloudSync>) {
+fn print_cloud_sync_lines(cloud_sync: Option<&StatusCloudSync>) {
     let Some(sync) = cloud_sync else {
         return;
     };
@@ -181,16 +181,10 @@ fn print_cloud_sync_lines(home: &Path, cloud_sync: Option<&StatusCloudSync>) {
     if let Some(line) = super::cloud_cmds::free_months_line(sync.free_until_ms) {
         println!("{line}");
     }
-    let direct_sync = home.join(lastdb_node::host::R2_MODE).exists();
     for line in super::snapshot_line::snapshot_lines(sync) {
         println!("{line}");
     }
-    if !direct_sync {
-        for line in super::snapshot_line::storage_lines(sync) {
-            println!("{line}");
-        }
-    }
-    for line in super::usage_line::status_tail_lines(sync, !direct_sync) {
+    for line in super::usage_line::status_tail_lines(sync) {
         println!("{line}");
     }
 }

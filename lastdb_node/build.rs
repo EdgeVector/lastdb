@@ -29,8 +29,6 @@ fn main() {
         "NIGHTLY_DEV_ONLY",
         "LASTDB_APPLE_TEAM_ID",
         "LASTDB_DIRECT_R2_CLIENT",
-        "LASTDB_DIRECT_R2_AUTHORIZED",
-        "LASTDB_DIRECT_R2_COMMITMENT",
     ] {
         println!("cargo:rerun-if-env-changed={k}");
         if let Ok(value) = std::env::var(k) {

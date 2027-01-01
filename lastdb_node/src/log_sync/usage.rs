@@ -1,46 +1,10 @@
-//! What this device put on the relay and the relay accepted: an account kept beside the sync state.
+//! Attachment upload ledger kept beside the local sync state.
 //!
-//! `log-sync/<database>/cloud-usage.json` holds cumulative counts and lengths:
-//!
-//! - entries: every signed entry the relay answered `stored` or `duplicate` to, once each, counted
-//!   by the length of its JSON as sent (the length a reference relay stores);
-//! - blobs: every blob this device uploaded and committed, counted once, by its length;
-//! - released: what the relay said a `log.trim` that this device asked for dropped (`entries_deleted`
-//!   and `released_bytes`). A trim also drops entries of the other devices of the owner, so the
-//!   released numbers are the relay's account of its own deletions, not a share of this device;
-//! - released blobs: what the relay said a `blob.drop` that this device asked for dropped (`dropped`
-//!   and `released_bytes`). A sweep drops every stored file that the newest snapshot and the entries
-//!   after it do not name, whichever device put it, so these are the relay's own deletions too.
-//!
-//! The account has a start (`since_ms`). On a home that already uploaded before this file existed
-//! (an earlier build), `complete` is false: what it put before is not in the totals, and nothing
-//! here says what it holds on the relay. There is no backfill. `complete` is true when the home
-//! had no prior uploads when the account began, including a fresh or restored home whose first
-//! upload is a snapshot entry above sequence 1.
-//!
-//! The number is "what this device put and the relay accepted", minus what the trims and the sweeps
-//! it requested released. It is not what the account is billed: the entries and blobs of another device are not in
-//! it, and a relay may measure stored bytes differently. A status that shows a device shows only that
-//! device's file.
-//!
-//! The file is the one record. It is written whole with a rename after each relay answer:
-//!
-//! - an entry is counted at most once, by the highest `seq` counted on its stream
-//!   (`streams`). The sender keeps a signed batch until the spool confirms it, so after a kill -9 the
-//!   same bytes are sent again, the relay answers `duplicate`, and the entry is counted then if it was
-//!   not before;
-//! - a blob is marked in `pending` right before `stage: "commit"` is sent and unmarked when the
-//!   commit succeeds or receives a definitive HTTP 4xx refusal. A blob that `stage: "begin"` says
-//!   the relay already holds counts only when `pending` already held it from an earlier cut-off
-//!   commit. A blob another device put is not counted again. A blob in `pending` that a
-//!   `blob.list` of a sweep lists with its length was committed (the node stopped before it read
-//!   the answer, and sent a different segment after): it counts then, before the sweep can drop
-//!   it as named by nothing, so its release never counts without its put. A `pending` digest the
-//!   same listing does not hold is abandoned without counting: the commit never published it. A
-//!   commit counts only while its blob is in `pending`, so a commit that ends after that, or a
-//!   second commit of the same blob at the same time, does not count it twice;
-//! - a kill -9 in the moment between a relay answer and the write of this file for a snapshot entry
-//!   or a trim answer, which nothing sends again, is not repaired.
+//! `log-sync/<database>/cloud-usage.json` tracks attachment uploads committed by this device through
+//! `attachment/put` (marking a digest in `pending` right before `stage: "commit"` is sent, and
+//! moving it into the confirmed `blobs` and `blob_bytes` totals once committed or already present
+//! from an interrupted commit). Historical entry and release counters in `CloudUsageFile` remain
+//! readable on disk from homes that previously ran the retired relay log sync.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

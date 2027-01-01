@@ -87,7 +87,17 @@ def key_states(device):
 
 
 def ready(device, names):
-    states = key_states(device)
+    try:
+        states = key_states(device)
+    except RuntimeError as error:
+        # A late device temporarily holds its database while installing the newest snapshot.
+        # The surrounding wait retries this readiness read, but no other refusal is hidden.
+        if (getattr(error, "status", None) == 503
+                and '"code":"busy"' in str(error)
+                and '"retryable":true' in str(error)
+                and "it takes the newest snapshot of the database; ask again in a moment" in str(error)):
+            return False
+        raise
     return (states is not None and sorted(states) == sorted(names)
             and all(state["state"] == "ready" for state in states.values()))
 

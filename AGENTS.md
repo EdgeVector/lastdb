@@ -118,16 +118,10 @@ polling, reconciliation and recovery. Verify consecutive file indexes with
 unequal mutation counts, stop at a genuine miss, and compare restored
 positions with the writers' confirmed positions.
 
-A one-device first step was added on December 17. The opt-in
-`lastdbd --direct-r2-dev` command stages a new disposable owner, one snapshot
-and one record. Public CI builds can only stage offline. The protected DEV
-workflow in the private infrastructure repository can build the daemon from
-reviewed main for one approved local run. Verify the run and artifact before
-binding its new owner. Publish once, restore into an empty home on that Mac
-and compare the record and file position. This leaves the multi-device
-milestone separate and changes no installed service.
+The former one-device `lastdbd --direct-r2-dev` command is retired. Public CI
+builds can only stage offline; the protected DEV workflow and the separate
+multi-device scope above do not authorize changes to an installed service.
 
-A running DEV feature exists in addition to the one-shot command.
 Direct Sync is the only sync of every build and every environment, the relay of
 `lastdb dev` included (owner decision, 2026-12-31). A home that already holds data
 publishes it as the first snapshot when it enrolls. Use normal DEV enrollment, signed v5 creation and

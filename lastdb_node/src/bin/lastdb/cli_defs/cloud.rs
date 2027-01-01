@@ -147,28 +147,24 @@ pub(crate) enum BackupCommand {
     Connect(BackupConnectArgs),
     /// Restore your databases into a new home using the recovery phrase.
     Restore(BackupRestoreArgs),
-    /// Take a snapshot of a database of this node now and name it on the relay. The node
-    /// asks what its key may do in that database, and refuses where it may not publish one.
+    /// Publish a Direct Sync snapshot of an owned database of this node now.
     Snapshot {
         /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,
-        /// Return after the snapshot entry is on the relay.
+        /// Return after the snapshot is published to LastDB Cloud.
         #[arg(long)]
         wait: bool,
-        /// For a home copied with `lastdb home` only: erase the old home's copy on the relay
-        /// first, then publish this home's first snapshot. The old copy cannot come back.
+        /// Retired flag from the former relay log sync (refused under Direct Sync).
         #[arg(long)]
         erase_old_backup: bool,
     },
-    /// Sweep the relay storage of a database of this node, where its key may,
-    /// now: the relay drops every entry the newest snapshot covers and every stored file
-    /// that the snapshot and the entries after it do not name.
+    /// Retired manual relay sweep command (Direct Sync removes superseded snapshots automatically).
     Sweep {
         /// The id or the name of a database of this node. Defaults to the default database.
         #[arg(long)]
         database: Option<String>,
-        /// Return after the sweep, and print what the relay dropped and what it holds.
+        /// Wait for the daemon's response.
         #[arg(long)]
         wait: bool,
     },

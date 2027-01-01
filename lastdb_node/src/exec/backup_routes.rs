@@ -63,7 +63,7 @@ fn backup_snapshot_post(
     if !crate::cloud::sync_enabled(&host.home) {
         return Err(HostError::new(
             lastdb_api::ErrorCode::InvalidRequest,
-            "Cloud sync is off. Run 'lastdb cloud sync on' before requesting a snapshot or sweep.",
+            "Cloud sync is off. Run 'lastdb cloud sync on' before requesting a snapshot.",
         ));
     }
     for (asked, refusal) in [
