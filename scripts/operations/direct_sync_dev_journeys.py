@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-from direct_sync_dev_cutoff import cut_off, keep_trying, write_away
+from direct_sync_dev_cutoff import cut_off, keep_trying, shows_installed, write_away
 from direct_sync_dev_nodes import DirectHome, converge, is_hex, matches, object_kind, wait
 from record_runs import require
 
@@ -392,7 +392,7 @@ def prove_prefix_rotation_and_revocation(proof):
     keep_trying(revoked)
     return verified(
         {"prefix_rotated": last == epoch + 2, "one_move_behind_read_the_log": not one_behind,
-         "two_moves_behind_took_the_snapshot": bool(two_behind),
+         "two_moves_behind_took_the_snapshot": bool(two_behind), "installed_shown": shows_installed((restored, member), db),
          "active_member_followed": member.progress_info(db).get("prefix") == prefix,
          "expired_member_cut_off": revoked.progress_info(db).get("prefix_epoch", 0) < epoch
          and revoked.row("after-first", db) is None},

@@ -20,6 +20,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use zeroize::Zeroizing;
 
 use super::{attachment_index, SelectedSnapshot, SnapshotScope};
+use crate::host::cloud_sync::SnapshotState;
 use crate::host::Host;
 use crate::log_sync::access_end::Looks;
 use crate::log_sync::chain_grant::now_ms;
@@ -251,7 +252,14 @@ impl Renewals {
             }
         }
         let selected = select(turn, turn.progress.prefix.clone(), Some(latest)).await?;
-        super::owner::record_selected(turn.host, turn.id, turn.relay, turn.writer, &selected);
+        super::owner::record_selected(
+            turn.host,
+            turn.id,
+            turn.relay,
+            turn.writer,
+            &selected,
+            SnapshotState::Published,
+        );
         let last = (Arc::new(selected), Instant::now());
         self.last = Some(last.clone());
         self.hold = None;

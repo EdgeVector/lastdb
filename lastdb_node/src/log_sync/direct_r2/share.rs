@@ -10,9 +10,11 @@ use fold_db::storage::disk_pack::LAYOUT_FILE;
 
 use super::reader::snapshot;
 use super::{paths, public, read_origin, DirectRead, OwnerProgress};
+use crate::host::cloud_sync::SnapshotState;
 use crate::host::databases::Entry;
 use crate::host::owned::ReadKey;
 use crate::host::Host;
+use crate::log_sync::personal::direct_snapshot::owner::record_selected;
 use crate::log_sync::personal::direct_snapshot::{files, staged_creation, SelectedSnapshot};
 use crate::log_sync::personal::{turn_lock, Ctx, SyncDatabase};
 use crate::log_sync::waiting::Waited;
@@ -184,6 +186,8 @@ async fn finish(
         progress.prefix.clone_from(prefix);
         progress.prefix_epoch = *prefix_epoch;
         progress.persist(journal).map_err(Stop::Failed)?;
+        let relay = &link.attachment_relay;
+        record_selected(host, id, relay, None, selected, SnapshotState::Installed);
     }
     let mut progress = OwnerProgress::load(journal).map_err(Stop::Failed)?;
     let creation = staged_creation(

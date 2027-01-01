@@ -9,9 +9,11 @@ use super::super::reader::snapshot;
 use super::super::AdmissionError;
 use super::carry::Carried;
 use super::DevDriver;
+use crate::host::cloud_sync::SnapshotState;
 use crate::host::databases::swap::Swap;
 use crate::host::databases::{self, Database};
 use crate::host::Host;
+use crate::log_sync::personal::direct_snapshot::owner::record_selected;
 use crate::log_sync::personal::direct_snapshot::{files, SelectedSnapshot};
 use crate::log_sync::personal::{held_creation, put_waiting_files, Ctx, SyncDatabase};
 
@@ -85,6 +87,14 @@ impl DevDriver {
             return Err(error.into());
         }
         host.databases.release(id);
+        record_selected(
+            host,
+            id,
+            &self.attachment_relay,
+            self.node_writer.as_ref().map(|row| row.stream.as_str()),
+            selected,
+            SnapshotState::Installed,
+        );
         tracing::info!(
             target: "lastdbd::log_sync",
             id,
