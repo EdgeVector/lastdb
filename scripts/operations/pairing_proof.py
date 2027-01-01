@@ -284,12 +284,7 @@ def write_record(node, database, key, note):
 
 
 def wait_record(node, database, key, note):
-    """Wait until an ordinary app read shows `note`.
-
-    Do not touch `log-sync/wake`: that explicit wake masked a Direct Sync regression where
-    paired-device writes never reached the owner on ordinary reads (Drive product gates).
-    `/app/read` must ask Direct Sync to look for news.
-    """
+    # Ordinary /app/read must ask Direct Sync for news; don't touch log-sync/wake (it masked a regression).
 
     def probe():
         try:
