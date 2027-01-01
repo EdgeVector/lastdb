@@ -8,11 +8,11 @@ from record_runs import require
 
 
 def cut_off(proof, db, until, before):
-    """Both owner devices look after access ended at `until`. Waits for the moves that follow, with their snapshot.
+    """Both owner devices look after access ended at `until`. Waits until they and the member followed the moves.
 
     A device that was away at the end cannot know of the move, and would add one of its own later.
     """
-    devices, since = (proof.owner, proof.restored), {"place": None, "at": 0.0}
+    devices, since = (proof.owner, proof.restored, proof.member), {"place": None, "at": 0.0}
 
     def still():
         places = {(info.get("prefix"), info.get("prefix_epoch", 0)) for info in
@@ -24,7 +24,7 @@ def cut_off(proof, db, until, before):
         return time.monotonic() - since["at"] >= 5
 
     time.sleep(max(0, until - time.time()))
-    wait("owner devices to settle after access ended", still, devices)
+    wait("every device to settle after access ended", still, devices)
     nonce = proof.owner.node.call("/api/v2/backup/snapshot", {"database": db})[0]["nonce"]
 
     def ready():
@@ -33,7 +33,7 @@ def cut_off(proof, db, until, before):
         return state.get("ready")
 
     wait("a complete snapshot after the cutoff", ready, devices)
-    wait("owner devices at one place", still, devices)
+    wait("every device at one place", still, devices)
 
 
 def keep_trying(reader):

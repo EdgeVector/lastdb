@@ -92,7 +92,13 @@ impl DevDriver {
         if !renewals.wanted(&turn).await {
             return Ok(None);
         }
-        self.open_prefix(host).await?;
+        if let Err(error) = self.open_prefix(host).await {
+            // Another device may have opened one first.
+            if self.sync_prefix(host).await? {
+                return Ok(Some(Duration::ZERO));
+            }
+            return Err(error.into());
+        }
         renewals.opened(host, &self.database_id, at.prefix_epoch);
         Ok(Some(Duration::ZERO))
     }
