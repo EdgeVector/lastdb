@@ -21,6 +21,7 @@
 pub(crate) mod creation {
     pub(crate) use crate::database_creation::mint;
 }
+mod access_end;
 mod blob_transfer;
 mod chain_author;
 pub(crate) mod chain_error;
