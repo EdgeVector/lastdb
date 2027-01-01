@@ -8,8 +8,8 @@
 //! renew it one grant period at a time while renew-until is ahead
 //! ([`super::chain_renewal`]). Removing a member is a grant whose renew-until
 //! is now: renewal stops, and access ends at the current grant end. There is
-//! no revoke and no early end. Direct Sync schedules a snapshot for that grant
-//! end so the removed member cannot learn the next place once access is over.
+//! no revoke and no early end. Owner devices then open a new prefix after that
+//! grant end so the removed member cannot learn the next place once access is over.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -111,9 +111,9 @@ pub(super) async fn grant_locked(
 
 /// Removing a member: a grant that copies the grantee's newest grant (its role
 /// and grant end) with renew-until now. Renewal stops; the grant counts until
-/// its end, which is at most one period away. Direct Sync then schedules a
-/// snapshot for that grant end so the removed member cannot follow the next
-/// place once access is over.
+/// its end, which is at most one period away. Owner devices derive a post-end
+/// prefix open from that signed removal, so the removed member cannot follow
+/// the next place once access is over.
 pub(crate) async fn remove_member(
     host: &Host,
     selector: &str,
@@ -128,16 +128,6 @@ pub(crate) async fn remove_member(
         Ok(newest.removal(time))
     }))
     .await?;
-    if let Err(error) =
-        super::cutoff_snapshot::schedule(&host.home, &reply.database, reply.until_ms)
-    {
-        tracing::warn!(
-            target: "lastdbd::log_sync",
-            %error,
-            database = %reply.database,
-            "direct R2 member-cutoff snapshot was not scheduled"
-        );
-    }
     super::wake::wake_loop(&reply.database);
     Ok(reply)
 }

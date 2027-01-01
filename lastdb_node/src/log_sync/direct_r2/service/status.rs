@@ -37,6 +37,10 @@ pub(super) fn refusal(error: &AdmissionError, prior: Option<Duration>) -> (Strin
     if error.is_payment() || error.is_retired() {
         return (personal::normalize_error(&error.message), HOLD);
     }
+    // A removed member's location call is HTTP 403 once its grant has ended.
+    if error.is_forbidden() {
+        return (texts::NO_LONGER_MEMBER.to_owned(), HOLD);
+    }
     if error.is_client_refusal() {
         return (
             "Direct Sync admission refused. Local writes stay queued.".into(),

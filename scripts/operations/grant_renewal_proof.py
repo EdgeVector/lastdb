@@ -14,10 +14,10 @@ proof runs in minutes:
    from the next period the member holds `read` and its write is refused. A stopped
    reader then restarts after the owner snapshots and follows the new prefix.
 4. Removing members: remove_member sets renew-until to now. Renewal stops, each
-   member leaves the grants within one period. The owner's node then snapshots on
-   its own so the database moves to a new place the relay does not name to that
-   member. A later cutoff of another member still schedules its own snapshot, even if
-   the owner is stopped across that later grant end.
+   member leaves the grants within one period. The owner's node then opens a new
+   prefix on its own so the database moves to a place the relay does not name to
+   that member. A later cutoff of another member still forces its own open, even
+   if the owner is stopped across that later grant end.
 
 A failure prints each node's sync status and log warnings.
 """

@@ -52,7 +52,6 @@ use crate::owner_seal::OwnerOpener;
 pub(in crate::log_sync) struct ModerateOutcome {
     pub(in crate::log_sync) renewal_at_ms: Option<u64>,
     pub(in crate::log_sync) inbox_due_at_ms: Option<u64>,
-    pub(in crate::log_sync) cutoff_at_ms: Option<u64>,
 }
 
 /// Renew the grants that are due, then decide every proposal in the inbox of the
@@ -65,18 +64,6 @@ pub(in crate::log_sync) async fn moderate(ctx: &Ctx<'_>) -> Result<ModerateOutco
     if paused {
         return Ok(ModerateOutcome::default());
     }
-    let cutoff_at_ms = match super::cutoff_snapshot::poll(ctx.host, &ctx.database_id) {
-        Ok(due) => due,
-        Err(error) => {
-            tracing::warn!(
-                target: "lastdbd::log_sync",
-                %error,
-                database = %ctx.database_id,
-                "direct R2 member-cutoff snapshot was not requested"
-            );
-            None
-        }
-    };
     let renewed = Box::pin(super::chain_renewal::renew_owned(
         ctx.host,
         &ctx.store,
@@ -89,7 +76,6 @@ pub(in crate::log_sync) async fn moderate(ctx: &Ctx<'_>) -> Result<ModerateOutco
     Ok(ModerateOutcome {
         renewal_at_ms,
         inbox_due_at_ms,
-        cutoff_at_ms,
     })
 }
 

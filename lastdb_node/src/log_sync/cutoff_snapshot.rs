@@ -1,30 +1,38 @@
-//! After `remove_member`, Direct Sync must move the database once each grant ends.
+//! After `remove_member`, Direct Sync must move the database once that member's access ends.
 //!
 //! A snapshot taken while a grant is still in force lets that member follow the new
-//! prefix. One taken after `until_ms` cuts them off: the relay no longer names the new
-//! place to them. Outstanding deadlines stay on disk until a later prefix is confirmed.
+//! prefix. One taken after access ends cuts them off: the relay no longer names the new
+//! place to them. The obligation comes from the signed grant book on every owner turn.
+//! This file only remembers how far this device's own prefix opens have covered.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
+use mutation_log::{GrantBook, Grantee, Role};
 use serde::{Deserialize, Serialize};
 
-use crate::host::Host;
-use crate::log_sync::direct_r2::OwnerProgress;
 use crate::profile::private_fs as disk;
 
 const FILE: &str = "member-cutoff-ms";
 const LIMIT: usize = 8 * 1024;
+/// Owner clocks may run a few seconds ahead of the relay clock that ends a grant.
+const SKEW_MS: u64 = 5_000;
+/// Look again soon while a post-deadline open is still owed.
+const AGAIN: Duration = Duration::from_secs(1);
 static CUTOFF: Mutex<()> = Mutex::new(());
 
 #[derive(Default, Serialize, Deserialize)]
 struct State {
-    dues: BTreeSet<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_epoch: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_at_ms: Option<u64>,
+    #[serde(default)]
+    covered_ms: u64,
+}
+
+/// Whether a post-deadline prefix open is due, and when to look again.
+#[derive(Default)]
+pub(crate) struct Cutoff {
+    pub due: bool,
+    pub again: Option<Duration>,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -39,99 +47,75 @@ fn path(home: &Path, database_id: &str) -> PathBuf {
 
 fn load(path: &Path) -> Result<State, String> {
     let Some(bytes) =
-        disk::read_limited(path, LIMIT).map_err(|_| "cannot read the member-cutoff request")?
+        disk::read_limited(path, LIMIT).map_err(|_| "cannot read the member-cutoff watermark")?
     else {
         return Ok(State::default());
     };
     if let Ok(state) = serde_json::from_slice::<State>(&bytes) {
         return Ok(state);
     }
-    // Homes from the first cutoff write stored a single decimal deadline.
-    match std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.trim().parse::<u64>().ok())
-    {
-        Some(due) => Ok(State {
-            dues: BTreeSet::from([due]),
-            pending_epoch: None,
-            pending_at_ms: None,
-        }),
-        None => Err("invalid member-cutoff request".to_owned()),
-    }
+    // Older builds stored deadlines here. Treat them as uncovered; the grant book
+    // recreates the obligation.
+    Ok(State::default())
 }
 
 fn save(path: &Path, state: &State) -> Result<(), String> {
-    if state.dues.is_empty() {
+    if state.covered_ms == 0 {
         return disk::remove_private(path)
-            .map_err(|_| "cannot retire the member-cutoff request".to_owned());
+            .map_err(|_| "cannot clear the member-cutoff watermark".to_owned());
     }
-    let bytes = serde_json::to_vec(state).map_err(|_| "cannot encode the member-cutoff request")?;
+    let bytes =
+        serde_json::to_vec(state).map_err(|_| "cannot encode the member-cutoff watermark")?;
     disk::write_private(path, &bytes)
-        .map_err(|_| "cannot save the member-cutoff request".to_owned())
+        .map_err(|_| "cannot save the member-cutoff watermark".to_owned())
 }
 
-fn current_epoch(host: &Host, database_id: &str) -> Result<u64, String> {
-    let personal = host.owned.default_id();
-    let cursor = super::direct_r2::paths::journals(&host.home, database_id, personal).cursor_file;
-    OwnerProgress::load(&cursor).map(|progress| progress.prefix_epoch)
+/// How far this device's own prefix opens have covered ended removals.
+pub(crate) fn covered(home: &Path, database_id: &str) -> Result<u64, String> {
+    let _guard = lock();
+    Ok(load(&path(home, database_id))?.covered_ms)
 }
 
-fn snapshot_waiting(home: &Path, database_id: &str) -> bool {
-    home.join(disk_format::layout::LOG_SYNC_DIR)
-        .join(database_id)
-        .join(disk_format::layout::LOG_SYNC_SNAPSHOT_REQUEST_FILE)
-        .is_file()
-}
-
-/// Remember that a snapshot is due once `until_ms` has passed. Keeps every outstanding deadline.
-pub(crate) fn schedule(home: &Path, database_id: &str, until_ms: u64) -> Result<(), String> {
+/// After this device opens a prefix that it started at `started_ms`, cover removals
+/// that had already ended by then (minus clock skew).
+pub(crate) fn cover(home: &Path, database_id: &str, started_ms: u64) -> Result<(), String> {
     let _guard = lock();
     let path = path(home, database_id);
     let mut state = load(&path)?;
-    state.dues.insert(until_ms);
+    let covered = started_ms.saturating_sub(SKEW_MS);
+    if covered <= state.covered_ms {
+        return Ok(());
+    }
+    state.covered_ms = covered;
     save(&path, &state)
 }
 
-/// When a cutoff is due, ask for a snapshot and keep the request until the prefix moves.
-/// Otherwise return when to look again.
-pub(crate) fn poll(host: &Host, database_id: &str) -> Result<Option<u64>, String> {
-    let _guard = lock();
-    let path = path(&host.home, database_id);
-    let mut state = load(&path)?;
-    if state.dues.is_empty() {
-        return Ok(None);
-    }
-    let now = super::chain_grant::now_ms();
-    let epoch = current_epoch(host, database_id)?;
-    if let Some(pending) = state.pending_epoch {
-        if epoch > pending {
-            // Drop only deadlines that had already passed when this snapshot was asked for.
-            if let Some(at) = state.pending_at_ms {
-                state.dues.retain(|&due| due > at);
-            }
-            state.pending_epoch = None;
-            state.pending_at_ms = None;
-            save(&path, &state)?;
+/// Removals still owed a prefix opened after their access ended.
+pub(crate) fn pending(book: &GrantBook, covered_ms: u64, now: u64) -> Cutoff {
+    let mut out = Cutoff::default();
+    for newest in book.newest() {
+        if !newest
+            .body
+            .renew_until_ms
+            .is_some_and(|renew| renew <= newest.granted_at_ms)
+        {
+            continue;
         }
+        let end = match &newest.body.grantee {
+            Grantee::Member(key) => book.state().end_of(key, Role::Read).unwrap_or(0),
+            Grantee::Any => book.state().any_end().unwrap_or(0),
+        };
+        if end <= covered_ms {
+            continue;
+        }
+        let at = end.saturating_add(SKEW_MS);
+        let wait = if at <= now {
+            out.due = true;
+            AGAIN
+        } else {
+            Duration::from_millis(at - now)
+        };
+        out.again = Some(out.again.map_or(wait, |held| held.min(wait)));
     }
-    if state.dues.is_empty() {
-        return Ok(None);
-    }
-    let Some(&due) = state.dues.iter().next() else {
-        return Ok(None);
-    };
-    if due > now {
-        return Ok(Some(due));
-    }
-    if state.pending_epoch.is_none() {
-        state.pending_epoch = Some(epoch);
-        state.pending_at_ms = Some(now);
-        save(&path, &state)?;
-    }
-    if !snapshot_waiting(&host.home, database_id) {
-        super::request_snapshot(host, Some(database_id))?;
-        super::wake_loop(database_id);
-    }
-    // Keep looking until the prefix moves; an idle owner otherwise waits up to ten minutes.
-    Ok(Some(now.saturating_add(1_000)))
+    out
 }

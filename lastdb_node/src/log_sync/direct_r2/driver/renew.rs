@@ -2,7 +2,7 @@
 //!
 //! The log moves to a fresh prefix first. The snapshot is cut once this device holds everything
 //! that is on the old one and everything it wrote itself is in the new log. It goes up beside
-//! the new log.
+//! the new log. A signed member removal also forces a new prefix after that member's access ends.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,9 @@ use fold_db::storage::disk_pack::WritePause;
 use super::super::{facts, AdmissionError, OwnerTurn};
 use super::DevDriver;
 use crate::host::Host;
+use crate::log_sync::chain_grant::now_ms;
+use crate::log_sync::cutoff_snapshot::{self, Cutoff};
+use crate::log_sync::personal::cited;
 use crate::log_sync::personal::direct_snapshot::renew::{
     busy, select, Renewal, Renewals, Turn, AGAIN,
 };
@@ -29,25 +32,51 @@ impl DevDriver {
         if self.tail.is_some() {
             return None;
         }
+        let cutoff = match self.member_cutoff(host).await {
+            Ok(cutoff) => cutoff,
+            Err(error) => {
+                tracing::warn!(
+                    target: "lastdbd::log_sync",
+                    %error,
+                    database = %self.database_id,
+                    "direct R2 member-cutoff was not computed"
+                );
+                Cutoff::default()
+            }
+        };
         let mut renewals = std::mem::take(&mut self.renewals);
-        let step = self.renew_with(host, &mut renewals).await;
+        let step = self.renew_with(host, &mut renewals, cutoff.due).await;
         let again = step.unwrap_or_else(|error| {
             renewals.failed(host, &self.database_id, &error);
             None
         });
         self.renewals = renewals;
-        again
+        match (again, cutoff.again) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    async fn member_cutoff(&self, host: &Host) -> Result<Cutoff, String> {
+        let Some(database) = host.databases.get(&self.database_id) else {
+            return Ok(Cutoff::default());
+        };
+        let book = cited::grant_book(&database.store).await?;
+        let covered = cutoff_snapshot::covered(&host.home, &self.database_id)?;
+        Ok(cutoff_snapshot::pending(&book, covered, now_ms()))
     }
 
     async fn renew_with(
         &mut self,
         host: &Host,
         renewals: &mut Renewals,
+        due: bool,
     ) -> Result<Option<Duration>, String> {
         let Some(turn) = self.renewal_turn(host) else {
             return Ok(None);
         };
-        if !renewals.wanted(&turn).await {
+        if !due && !renewals.wanted(&turn).await {
             return Ok(None);
         }
         if busy() {
@@ -71,14 +100,15 @@ impl DevDriver {
             };
             let again = renewals.renew(&turn, (from, prior)).await;
             drop(pause);
-            return Ok(again);
+            // A removal still needs a prefix this device opens after the grant end.
+            return Ok(if due { Some(Duration::ZERO) } else { again });
         }
         if turn.latest.is_none() {
             // It became complete just now. The next look shows it.
             return Ok(Some(AGAIN));
         }
         // Another device may have taken one since.
-        if !renewals.wanted(&turn).await {
+        if !due && !renewals.wanted(&turn).await {
             return Ok(None);
         }
         self.open_prefix(host).await?;
@@ -127,6 +157,7 @@ impl DevDriver {
 
     /// Move the log to a fresh prefix, whose snapshot this device sends next.
     async fn open_prefix(&mut self, host: &Host) -> Result<(), AdmissionError> {
+        let started = now_ms();
         let writer = self
             .node_writer
             .clone()
@@ -165,6 +196,14 @@ impl DevDriver {
         self.write
             .open_prefix(&self.database_id, self.progress.prefix_epoch, &prefix, ends)
             .await?;
+        if let Err(error) = cutoff_snapshot::cover(&host.home, &self.database_id, started) {
+            tracing::warn!(
+                target: "lastdbd::log_sync",
+                %error,
+                database = %self.database_id,
+                "direct R2 member-cutoff watermark was not saved"
+            );
+        }
         self.sync_prefix(host).await?;
         Ok(())
     }
