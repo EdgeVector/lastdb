@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-from direct_sync_dev_cutoff import cut_off, keep_trying
+from direct_sync_dev_cutoff import cut_off, keep_trying, write_away
 from direct_sync_dev_nodes import DirectHome, converge, is_hex, matches, object_kind, wait
 from record_runs import require
 
@@ -364,7 +364,7 @@ def rotate(proof, db, writers, name):
 def rejoin(proof, db, prefix):
     """Start the stopped owner device again. Returns the snapshot files it needed to catch up."""
     proof.restored.start()
-    converge((proof.restored,), db, proof.expected[db], (proof.owner,))
+    converge((proof.restored, proof.owner, proof.member), db, proof.expected[db])
     wait("offline owner catch-up", lambda: proof.restored.progress_info(db).get("prefix") == prefix, (proof.restored,))
     return proof.restored.reads(proof.locator, db, ("snapshot_file",))
 
@@ -384,9 +384,10 @@ def prove_prefix_rotation_and_revocation(proof):
     proof.write(restored, db, "after-first", "written-on-the-new-prefix")
     converge((owner, member, restored), db, proof.expected[db])
     wait("restored device to settle its upload", lambda: restored.drained(db), (restored,))
-    restored.node.stop()
+    away = write_away(restored, db)
     rotate(proof, db, (owner, member), "second")
     prefix, last, _ = rotate(proof, db, (owner, member), "third")
+    proof.expected[db].update(away)
     two_behind = rejoin(proof, db, prefix)
     keep_trying(revoked)
     return verified(

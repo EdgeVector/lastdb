@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 use super::owned;
 use crate::database_author::DatabaseAuthor;
 
+pub(crate) mod swap;
 mod table;
 pub(crate) use table::Table;
 pub use table::Unavailable;

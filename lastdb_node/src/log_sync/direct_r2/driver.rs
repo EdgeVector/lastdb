@@ -17,7 +17,9 @@ use super::{DirectRead, OwnerProgress, OwnerTurn, UnsettledWrite};
 use crate::host::Host;
 use crate::log_sync::personal::direct_snapshot::renew::Renewals;
 
+mod carry;
 mod prefix;
+mod reinstall;
 mod renew;
 mod step;
 mod tail;

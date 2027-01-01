@@ -90,6 +90,36 @@ pub(in crate::log_sync) async fn apply_direct_files(
     Ok(complete)
 }
 
+/// Apply the entries that this device signed and no log holds, in order, to a store that came
+/// from a snapshot. Every one of them, or an error.
+pub(in crate::log_sync) async fn apply_own(
+    ctx: &Ctx<'_>,
+    client: &RelayClient,
+    entries: &[SignedEntry],
+) -> Result<(), String> {
+    let head = ctx.own_head().await?;
+    let skip = committed(entries, head.as_ref())?;
+    let mut cursor = Cursor {
+        writer: ctx.node_hex.clone(),
+        device: ctx.device_hex.clone(),
+        name: ctx.own_stream.clone(),
+        head,
+        checked: Checked::default(),
+    };
+    let mut applied = Applied {
+        paused_earlier: true,
+        ..Applied::default()
+    };
+    let at = apply_direct_entries(ctx, client, &mut cursor, entries, skip, &mut applied).await?;
+    if at < entries.len()
+        || !applied.held.is_empty()
+        || cursor.head.as_ref().is_some_and(|head| head.paused)
+    {
+        return Err("a write of this device does not fit the newest snapshot".into());
+    }
+    Ok(())
+}
+
 /// Apply `entries[skip..]` in order, batching runs of owner writes and falling back to single-entry
 /// replay on failure. Returns the index after the last applied entry.
 async fn apply_direct_entries(
