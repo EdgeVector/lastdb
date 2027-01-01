@@ -142,8 +142,15 @@ impl DevDriver {
     }
 
     /// Read-only shared database: refresh navigation without announcing a writer.
-    pub(super) async fn admit_reader(&mut self) -> Result<(), String> {
-        self.refresh_metadata(true).await
+    pub(super) async fn admit_reader(&mut self, host: &Host) -> Result<(), String> {
+        if let Err(error) = self.refresh_metadata(true).await {
+            // The database may have moved while this node was stopped.
+            if !self.sync_prefix(host).await? {
+                return Err(error);
+            }
+            self.refresh_metadata(true).await?;
+        }
+        Ok(())
     }
 
     /// A fresh restore registers just its own stream. The initial snapshot

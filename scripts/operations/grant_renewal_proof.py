@@ -11,7 +11,8 @@ proof runs in minutes:
    the first grant end has passed, the member still receives a new record and its
    write is applied on its own stream, so the relay still serves it.
 3. Role change: the publisher grants `read`. `write` stays in force until its end;
-   from the next period the member holds `read` and its write is refused.
+   from the next period the member holds `read` and its write is refused. The reader then
+   stops while a snapshot moves the database, and catches up at the new place when it starts.
 4. Removing a member: remove_member sets renew-until to now. Renewal stops, the
    member leaves the grants within one period. The next snapshot moves the
    database to a new place that the relay does not name to the member, so a
@@ -62,6 +63,20 @@ def renewals(pub, member, first_end, period_s):
     return ends
 
 
+def reader_restarts(pub, member):
+    """A read-only member that was stopped during a move of the database finds the new place."""
+    before = pub.place(pub.db)
+    member.stop()
+    pub.node.call("/api/v2/backup/snapshot", {"database": pub.db})
+    wait("the database to move while the reader is stopped", lambda: pub.place(pub.db) not in (None, before))
+    pub.put("while-stopped", "missed")
+    wait("the relay to hold the record", lambda: uploaded(pub.node, pub.db))
+    member.start()
+    converge((member,), "while-stopped", "missed", pub.key)
+    wait("the reader to reach the new place", lambda: member.place(member.db) == pub.place(pub.db))
+    print("3b. a reader that was stopped during a move started again and caught up at the new place", flush=True)
+
+
 def prove(pub, member, period_ms):
     period_s = period_ms / 1000
     pub.create_database("renewal", "Grant renewal proof ")
@@ -107,6 +122,8 @@ def prove(pub, member, period_ms):
                          seconds=MARGIN_S * 2)
     OUTCOMES["role_change_ms"] = now_ms() - changed
     print(f"3. role change to read applied after the write grant ended; the member's write refused {status}", flush=True)
+
+    reader_restarts(pub, member)
 
     removed = pub.act(action="remove_member", database=pub.db, grantee=member.key)
     end = removed["until_ms"]
