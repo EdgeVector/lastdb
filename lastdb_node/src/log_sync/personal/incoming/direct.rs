@@ -100,7 +100,7 @@ pub(in crate::log_sync) async fn apply_own(
     let head = ctx.own_head().await?;
     let skip = committed(entries, head.as_ref())?;
     let mut cursor = Cursor {
-        writer: ctx.node_hex.clone(),
+        writer: ctx.identity.signer.to_hex(),
         device: ctx.device_hex.clone(),
         name: ctx.own_stream.clone(),
         head,
