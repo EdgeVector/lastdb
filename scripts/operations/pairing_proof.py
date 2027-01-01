@@ -284,8 +284,9 @@ def write_record(node, database, key, note):
 
 
 def wait_record(node, database, key, note):
+    # Ordinary /app/read must ask Direct Sync for news; don't touch log-sync/wake (it masked a regression).
+
     def probe():
-        (node.home / "log-sync" / "wake").write_bytes(b"")
         try:
             rows = v1.read_items(node, [v1.point(SCHEMA, {"hash": key}, database=database)])
         except (RuntimeError, OSError):
