@@ -4,8 +4,8 @@
 //! Every call names one contract route (`lastdb_api::route::*Route`), sends that route's
 //! request type and returns that route's reply type. A non-2xx status is the contract
 //! `ErrorEnvelope`; its `Error` is the `Err` value. A socket failure is an `Error` too:
-//! `busy` for a client timeout, `internal` for anything else. An owner route on a daemon of
-//! another build is `version_mismatch` (`build_check`).
+//! `busy` for a client timeout, `internal` for anything else. An owner or app route on an
+//! incompatible daemon is `version_mismatch` (`build_check`).
 
 #[path = "../../../../lastdb_app_client/src/framing.rs"]
 mod framing;
