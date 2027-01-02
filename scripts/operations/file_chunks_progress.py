@@ -74,18 +74,25 @@ def watch_transfer(device: Device, sha: str, direction: str, label: str):
     return samples
 
 
+def require_complete_has_full_totals(samples: list[dict], label: str):
+    """A complete row must already count the sealed manifest and every chunk."""
+    for sample in samples:
+        if sample.get("state") != "complete":
+            continue
+        require(
+            (sample.get("chunks_total") or 0) >= CHUNKED_TRANSFER_PARTS
+            and sample.get("chunks_done") == sample.get("chunks_total")
+            and sample.get("bytes_done") == sample.get("bytes_total"),
+            f"{label}: complete before the unified download finished: {sample!r}",
+        )
+
+
 def _poll_download(device: Device, sha: str, workers: list[threading.Thread], samples: list):
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline and any(worker.is_alive() for worker in workers):
         for row in transfer_rows(device, sha):
             if row.get("direction") == "down" and row.get("sha") == sha:
-                sample = sample_row(row)
-                # While any open is still running, progress must stay transferring.
-                require(
-                    sample.get("state") != "complete",
-                    f"{device.name}: download reported complete before the file opened: {sample!r}",
-                )
-                samples.append(sample)
+                samples.append(sample_row(row))
         device.wake()
 
 
@@ -118,6 +125,7 @@ def watch_download(device: Device, key: str, sha: str, open_digest):
         f"{device.name}: download totals omitted the sealed manifest: {samples!r}",
     )
     require_no_premature_complete(samples, f"{device.name} download")
+    require_complete_has_full_totals(samples, f"{device.name} download")
     return samples
 
 
@@ -161,5 +169,5 @@ def watch_overlapping_download(device: Device, key: str, sha: str, open_digest):
     )
     require_chunked_totals(samples, f"{device.name} overlapping download")
     require_no_premature_complete(samples, f"{device.name} overlapping download")
-    # After both opens finish, a later poll may observe complete; never during the overlap.
+    require_complete_has_full_totals(samples, f"{device.name} overlapping download")
     return samples

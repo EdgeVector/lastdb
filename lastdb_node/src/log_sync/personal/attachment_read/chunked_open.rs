@@ -48,6 +48,7 @@ pub(super) async fn open_from_manifest(
     row: &Row,
     sealed_manifest: &[u8],
     marker: &FileMarker,
+    watch: Option<transfer_progress::Watch>,
 ) -> Result<Vec<u8>, String> {
     let position = row.source.position.as_ref().ok_or(INVALID)?;
     let bound = attachment_index::position_data(database_id, position)?;
@@ -69,19 +70,25 @@ pub(super) async fn open_from_manifest(
     let chunk_bytes: u64 = manifest.chunks.iter().map(|chunk| chunk.sealed_bytes).sum();
     let bytes_total = manifest_sealed.saturating_add(chunk_bytes);
     let chunks_total = Some(1 + manifest.chunks.len() as u64);
-    let mut watch = transfer_progress::Watch::start(
-        &marker.sha256,
-        TransferDirection::Down,
-        bytes_total,
-        chunks_total,
-    );
+    let counted_manifest = watch.is_some();
+    let mut watch = watch.unwrap_or_else(|| {
+        transfer_progress::Watch::start(
+            &marker.sha256,
+            TransferDirection::Down,
+            bytes_total,
+            chunks_total,
+        )
+    });
+    watch.set_totals(bytes_total, chunks_total);
     let download = async {
         let mut out = Vec::new();
         let mut whole = Sha256::new();
         let mut written = 0u64;
-        // The sealed manifest is already local; count it before chunk envelopes.
-        transfer_progress::begin_blob(manifest_sealed);
-        transfer_progress::chunk_done();
+        // A cached manifest is already local; a fetched one was counted earlier.
+        if !counted_manifest {
+            transfer_progress::begin_blob(manifest_sealed);
+            transfer_progress::chunk_done();
+        }
         let mut base = manifest_sealed;
         for chunk in &manifest.chunks {
             if !chunk_ok(chunk) {

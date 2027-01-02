@@ -196,8 +196,8 @@ async fn referenced_bytes(
     })
     .await
     .map_err(|_| UNAVAILABLE)??;
-    let Some((row, bytes)) = (match local {
-        Some((row, Some(bytes))) => Some((row, bytes)),
+    let Some((row, bytes, watch)) = (match local {
+        Some((row, Some(bytes))) => Some((row, bytes, None)),
         // A different device may still hold an intact original, native
         // file or verified local cache. Never fetch a known missing copy.
         _ if view.marker.missing => return Ok(None),
@@ -216,7 +216,7 @@ async fn referenced_bytes(
             return Err(UNAVAILABLE.into());
         };
         let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-        return chunked_open::open_from_manifest(&client, db, &key, &row, &bytes, &marker)
+        return chunked_open::open_from_manifest(&client, db, &key, &row, &bytes, &marker, watch)
             .await
             .map(Some);
     }
@@ -234,46 +234,99 @@ async fn fetch_referenced(
     db: &str,
     view: &RecordFileView,
     source: Option<(Row, Option<Vec<u8>>)>,
-) -> Result<Option<(Row, Vec<u8>)>, String> {
+) -> Result<
+    Option<(
+        Row,
+        Vec<u8>,
+        Option<crate::log_sync::transfer_progress::Watch>,
+    )>,
+    String,
+> {
     if !host.databases.is_serving(database) {
         return Err(CHANGED.into());
     }
     let client = RelayClient::for_host(host, base).map_err(|_| UNAVAILABLE)?;
     let sha = view.marker.sha256.clone();
     let size = source.as_ref().map_or(0, |(row, _)| row.source.bytes);
-    // Chunked opens own one lifecycle across the manifest and every chunk.
-    // Do not finish progress after the manifest alone.
     let chunked = source
         .as_ref()
         .is_some_and(|(row, _)| chunked_open::is_chunked_transfer(&view.marker, row));
-    let fetched = if chunked {
-        remote_bytes(&client, db, source.map(|(row, _)| row)).await
-    } else {
-        let mut watch = crate::log_sync::transfer_progress::Watch::start(
-            &sha,
-            lastdb_api::TransferDirection::Down,
-            size,
-            None,
-        );
-        let fetched = watch
-            .scope(remote_bytes(&client, db, source.map(|(row, _)| row)))
-            .await;
-        watch.end(fetched.is_ok());
-        fetched
-    };
-    fetched.map_err(|error| {
-        super::note_billing_error(
-            host,
-            db,
-            matches!(database.keys, KeySource::SeedAndId),
-            &error,
-        );
-        if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error) {
-            super::normalize_error(&error)
-        } else {
-            UNAVAILABLE.to_owned()
+    if chunked {
+        return fetch_chunked_manifest(host, database, &client, db, source, &sha, size).await;
+    }
+    let mut watch = crate::log_sync::transfer_progress::Watch::start(
+        &sha,
+        lastdb_api::TransferDirection::Down,
+        size,
+        None,
+    );
+    let fetched = watch
+        .scope(remote_bytes(&client, db, source.map(|(row, _)| row)))
+        .await;
+    watch.end(fetched.is_ok());
+    fetched
+        .map(|value| value.map(|(row, bytes)| (row, bytes, None)))
+        .map_err(|error| map_fetch_error(host, database, db, error))
+}
+
+async fn fetch_chunked_manifest(
+    host: &Host,
+    database: &Database,
+    client: &RelayClient,
+    db: &str,
+    source: Option<(Row, Option<Vec<u8>>)>,
+    sha: &str,
+    size: u64,
+) -> Result<
+    Option<(
+        Row,
+        Vec<u8>,
+        Option<crate::log_sync::transfer_progress::Watch>,
+    )>,
+    String,
+> {
+    // One lifecycle starts with the sealed manifest and continues through chunks.
+    let mut watch = crate::log_sync::transfer_progress::Watch::start(
+        sha,
+        lastdb_api::TransferDirection::Down,
+        size,
+        Some(1),
+    );
+    let fetched = watch
+        .scope(async {
+            crate::log_sync::transfer_progress::begin_blob(0);
+            let out = remote_bytes(client, db, source.map(|(row, _)| row)).await;
+            if out.is_ok() {
+                crate::log_sync::transfer_progress::chunk_done();
+            }
+            out
+        })
+        .await;
+    match fetched {
+        Ok(Some((row, bytes))) => Ok(Some((row, bytes, Some(watch)))),
+        Ok(None) => {
+            watch.end(true);
+            Ok(None)
         }
-    })
+        Err(error) => {
+            watch.end(false);
+            Err(map_fetch_error(host, database, db, error))
+        }
+    }
+}
+
+fn map_fetch_error(host: &Host, database: &Database, db: &str, error: String) -> String {
+    super::note_billing_error(
+        host,
+        db,
+        matches!(database.keys, KeySource::SeedAndId),
+        &error,
+    );
+    if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error) {
+        super::normalize_error(&error)
+    } else {
+        UNAVAILABLE.to_owned()
+    }
 }
 
 /// The upload that the reference of a record file names. A reference whose upload is gone is an

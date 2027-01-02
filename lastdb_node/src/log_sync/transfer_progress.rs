@@ -71,6 +71,25 @@ impl Watch {
             self.ended = true;
         }
     }
+
+    /// Expand totals after the sealed manifest names the remaining chunks.
+    pub(crate) fn set_totals(&self, bytes_total: u64, chunks_total: Option<u64>) {
+        let mut slots = slots();
+        let Some(slot) = slots.get_mut(&self.id) else {
+            return;
+        };
+        if slot.state != TransferState::Transferring {
+            return;
+        }
+        slot.bytes_total = slot.bytes_total.max(bytes_total);
+        if let Some(total) = chunks_total {
+            slot.chunks_total = Some(slot.chunks_total.unwrap_or(0).max(total));
+            if slot.chunks_done.is_none() {
+                slot.chunks_done = Some(0);
+            }
+        }
+        slot.bytes_done = slot.bytes_done.min(slot.bytes_total);
+    }
 }
 
 impl Drop for Watch {
@@ -212,12 +231,10 @@ fn aggregate(sha: &str, group: &[&Slot]) -> FileTransferProgress {
         .filter(|slot| slot.state == TransferState::Transferring)
         .max_by_key(|slot| slot.bytes_done)
         .or_else(|| {
-            group.iter().copied().max_by_key(|slot| {
-                (
-                    slot.state == TransferState::Complete,
-                    slot.finished_at.unwrap_or(Instant::now()),
-                )
-            })
+            group
+                .iter()
+                .copied()
+                .max_by_key(|slot| slot.finished_at.unwrap_or(Instant::now()))
         })
         .expect("aggregate group is non-empty");
     FileTransferProgress {
