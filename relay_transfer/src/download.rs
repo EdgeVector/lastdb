@@ -1,21 +1,13 @@
 //! The one presigned downloader of the node and the relay probe.
 //!
-//! A download streams into a file (or, for a small blob, into memory), hashing as the bytes pass.
-//! It ends well only when the bytes are exactly `size` long and have the SHA-256 the caller named.
+//! A download streams into a file (or small blob into memory), hashing as bytes pass. It ends
+//! well only when the bytes are exactly `size` long and have the SHA-256 the caller named.
+//! A try that fails after some bytes arrived continues with HTTP `Range` (`bytes=<offset>-`);
+//! a store that ignores Range and answers 200 restarts from byte 0. Digest covers the whole file.
 //!
-//! A try that fails after some bytes arrived does not start over: the next try asks for the rest
-//! with an HTTP `Range` header (`bytes=<offset>-`) and appends. A presigned GET signs only `host`,
-//! so the object store accepts the header. A store that ignores it answers 200 with the whole
-//! object; the download then starts over from byte 0 on that answer. The digest is always taken
-//! over the whole file.
-//!
-//! Two rules end a connection:
-//!
-//! * Stalled: no byte for [`STALL_TIMEOUT`](crate::STALL_TIMEOUT) (the read timeout of
-//!   [`download_client`](crate::download_client)). This is a failed try, [`UPLOAD_TRIES`] in all.
-//! * Slow: see [`SLOW_FLOOR_BYTES_PER_SECOND`](crate::SLOW_FLOOR_BYTES_PER_SECOND). The
-//!   connection is replaced by a fresh one that continues at the same offset. This is not a
-//!   failed try and costs no byte already on disk.
+//! Two rules end a connection: stall ([`STALL_TIMEOUT`](crate::STALL_TIMEOUT) via
+//! [`download_client`](crate::download_client), a failed try) and slow
+//! ([`SLOW_FLOOR_BYTES_PER_SECOND`](crate::SLOW_FLOOR_BYTES_PER_SECOND), replace in place).
 
 use std::time::Instant;
 

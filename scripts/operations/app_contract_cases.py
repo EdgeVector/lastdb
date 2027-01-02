@@ -391,3 +391,4 @@ def errors(app, tag, kept=False):
 
 
 from app_contract_cases_ext import cleanup_launcher_dirs, ext_manifests, python_sdk  # noqa: E402, F401
+import app_contract_cases_progress  # noqa: E402, F401

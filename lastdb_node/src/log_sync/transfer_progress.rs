@@ -25,7 +25,7 @@ pub(crate) async fn scope<F: Future>(sha: &str, future: F) -> F::Output {
 
 /// Content SHA-256 of the transfer this task is reporting, when set.
 pub(crate) fn active_sha() -> Option<String> {
-    ACTIVE.try_with(|sha| sha.clone()).ok()
+    ACTIVE.try_with(Clone::clone).ok()
 }
 
 #[derive(Clone)]

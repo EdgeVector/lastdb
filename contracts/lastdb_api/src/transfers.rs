@@ -77,3 +77,40 @@ pub struct FileTransferProgress {
 pub struct TransfersProgressReply {
     pub transfers: Vec<FileTransferProgress>,
 }
+
+impl TransfersProgressRequest {
+    /// A request that lists every active transfer.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { sha: None }
+    }
+}
+
+impl FileTransferProgress {
+    /// A transferring row with the required counters; chunk counters are absent.
+    #[must_use]
+    pub fn new(
+        sha: String,
+        direction: TransferDirection,
+        bytes_done: u64,
+        bytes_total: u64,
+    ) -> Self {
+        Self {
+            sha,
+            direction,
+            bytes_done,
+            bytes_total,
+            chunks_done: None,
+            chunks_total: None,
+            state: TransferState::Transferring,
+        }
+    }
+}
+
+impl TransfersProgressReply {
+    /// A reply that lists the given transfers.
+    #[must_use]
+    pub fn new(transfers: Vec<FileTransferProgress>) -> Self {
+        Self { transfers }
+    }
+}

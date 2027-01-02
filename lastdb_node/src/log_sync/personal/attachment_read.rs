@@ -204,43 +204,7 @@ async fn referenced_bytes(
         // Older homes kept the original path but no local upload reference.
         // Only a linked file whose original failed verification needs this lookup.
         None if view.linked.is_none() => return Ok(None),
-        source => {
-            if !host.databases.is_serving(database) {
-                return Err(CHANGED.into());
-            }
-            let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-            let sha = view.marker.sha256.clone();
-            let size = source
-                .as_ref()
-                .map(|(row, _)| row.source.bytes)
-                .unwrap_or(0);
-            crate::log_sync::transfer_progress::begin(
-                &sha,
-                lastdb_api::TransferDirection::Down,
-                size,
-                None,
-            );
-            let fetch = crate::log_sync::transfer_progress::scope(
-                &sha,
-                remote_bytes(&client, db, source.map(|(row, _)| row)),
-            );
-            let fetched = fetch.await;
-            crate::log_sync::transfer_progress::finish(&sha, fetched.is_ok());
-            fetched.map_err(|error| {
-                super::note_billing_error(
-                    host,
-                    db,
-                    matches!(database.keys, KeySource::SeedAndId),
-                    &error,
-                );
-                if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error)
-                {
-                    super::normalize_error(&error)
-                } else {
-                    UNAVAILABLE.to_owned()
-                }
-            })?
-        }
+        source => fetch_referenced(host, database, &base, db, view, source).await?,
     }) else {
         return Ok(None);
     };
@@ -261,6 +225,47 @@ async fn referenced_bytes(
     })
     .await
     .map_err(|_| UNAVAILABLE)?
+}
+
+async fn fetch_referenced(
+    host: &Host,
+    database: &Database,
+    base: &str,
+    db: &str,
+    view: &RecordFileView,
+    source: Option<(Row, Option<Vec<u8>>)>,
+) -> Result<Option<(Row, Vec<u8>)>, String> {
+    if !host.databases.is_serving(database) {
+        return Err(CHANGED.into());
+    }
+    let client = RelayClient::for_host(host, base).map_err(|_| UNAVAILABLE)?;
+    let sha = view.marker.sha256.clone();
+    let size = source.as_ref().map_or(0, |(row, _)| row.source.bytes);
+    crate::log_sync::transfer_progress::begin(
+        &sha,
+        lastdb_api::TransferDirection::Down,
+        size,
+        None,
+    );
+    let fetch = crate::log_sync::transfer_progress::scope(
+        &sha,
+        remote_bytes(&client, db, source.map(|(row, _)| row)),
+    );
+    let fetched = fetch.await;
+    crate::log_sync::transfer_progress::finish(&sha, fetched.is_ok());
+    fetched.map_err(|error| {
+        super::note_billing_error(
+            host,
+            db,
+            matches!(database.keys, KeySource::SeedAndId),
+            &error,
+        );
+        if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error) {
+            super::normalize_error(&error)
+        } else {
+            UNAVAILABLE.to_owned()
+        }
+    })
 }
 
 /// The upload that the reference of a record file names. A reference whose upload is gone is an
