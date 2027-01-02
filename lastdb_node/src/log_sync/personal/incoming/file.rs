@@ -211,7 +211,7 @@ pub(super) async fn fetch(
     }
     let sealed = marker.size_bytes + files::ENVELOPE_OVERHEAD;
     let content = marker.sha256.clone();
-    crate::log_sync::transfer_progress::begin(
+    let mut watch = crate::log_sync::transfer_progress::Watch::start(
         &content,
         lastdb_api::TransferDirection::Down,
         sealed,
@@ -222,7 +222,7 @@ pub(super) async fn fetch(
         client.blob_get_checked(&ctx.database_id, &sha256, sealed, &dest),
     );
     let result = fetch.await;
-    crate::log_sync::transfer_progress::finish(&content, result.is_ok());
+    watch.end(result.is_ok());
     match result {
         Ok(()) => Ok(FetchedFile::Ready(Some(dest))),
         Err(error) => classify_fetch_error(ctx, header, error),

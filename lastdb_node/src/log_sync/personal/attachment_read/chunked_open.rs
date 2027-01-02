@@ -67,7 +67,7 @@ pub(super) async fn open_from_manifest(
         .map(|s| super::resume::Resume::new(s.home(), database_id, &row.source.blob_id));
     let bytes_total: u64 = manifest.chunks.iter().map(|chunk| chunk.sealed_bytes).sum();
     let chunks_total = Some(manifest.chunks.len() as u64);
-    transfer_progress::begin(
+    let mut watch = transfer_progress::Watch::start(
         &marker.sha256,
         TransferDirection::Down,
         bytes_total,
@@ -114,7 +114,7 @@ pub(super) async fn open_from_manifest(
         Ok(out)
     };
     let result = transfer_progress::scope(&marker.sha256, download).await;
-    transfer_progress::finish(&marker.sha256, result.is_ok());
+    watch.end(result.is_ok());
     result
 }
 

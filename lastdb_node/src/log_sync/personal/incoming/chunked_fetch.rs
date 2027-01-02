@@ -100,15 +100,20 @@ struct DownloadJob<'a> {
 impl DownloadJob<'_> {
     async fn run(&self) -> Result<(), String> {
         let chunks_total = Some(self.digests.len() as u64 + 1);
-        if let Some(sha) = self.content_sha {
-            transfer_progress::begin(sha, TransferDirection::Down, self.bytes_total, chunks_total);
-        }
+        let mut watch = self.content_sha.map(|sha| {
+            transfer_progress::Watch::start(
+                sha,
+                TransferDirection::Down,
+                self.bytes_total,
+                chunks_total,
+            )
+        });
         let result = match self.content_sha {
             Some(sha) => transfer_progress::scope(sha, self.download()).await,
             None => self.download().await,
         };
-        if let Some(sha) = self.content_sha {
-            transfer_progress::finish(sha, result.is_ok());
+        if let Some(watch) = watch.as_mut() {
+            watch.end(result.is_ok());
         }
         result
     }

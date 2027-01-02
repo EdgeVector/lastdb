@@ -241,7 +241,7 @@ async fn fetch_referenced(
     let client = RelayClient::for_host(host, base).map_err(|_| UNAVAILABLE)?;
     let sha = view.marker.sha256.clone();
     let size = source.as_ref().map_or(0, |(row, _)| row.source.bytes);
-    crate::log_sync::transfer_progress::begin(
+    let mut watch = crate::log_sync::transfer_progress::Watch::start(
         &sha,
         lastdb_api::TransferDirection::Down,
         size,
@@ -252,7 +252,7 @@ async fn fetch_referenced(
         remote_bytes(&client, db, source.map(|(row, _)| row)),
     );
     let fetched = fetch.await;
-    crate::log_sync::transfer_progress::finish(&sha, fetched.is_ok());
+    watch.end(fetched.is_ok());
     fetched.map_err(|error| {
         super::note_billing_error(
             host,

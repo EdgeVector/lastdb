@@ -84,14 +84,17 @@ async fn put_with_progress(
                 .map(move |digest| (digest.as_str(), plan))
         })
         .collect();
-    for plan in plans {
-        transfer_progress::begin(
-            &plan.sha,
-            TransferDirection::Up,
-            plan.bytes_total,
-            plan.chunks_total,
-        );
-    }
+    let mut watches: Vec<_> = plans
+        .iter()
+        .map(|plan| {
+            transfer_progress::Watch::start(
+                &plan.sha,
+                TransferDirection::Up,
+                plan.bytes_total,
+                plan.chunks_total,
+            )
+        })
+        .collect();
     let mut base: HashMap<&str, u64> = plans.iter().map(|plan| (plan.sha.as_str(), 0)).collect();
     let result = async {
         for source in sources {
@@ -121,8 +124,8 @@ async fn put_with_progress(
         Ok::<(), String>(())
     }
     .await;
-    for plan in plans {
-        transfer_progress::finish(&plan.sha, result.is_ok());
+    for watch in &mut watches {
+        watch.end(result.is_ok());
     }
     result
 }

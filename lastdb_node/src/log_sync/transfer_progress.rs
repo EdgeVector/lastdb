@@ -13,6 +13,8 @@ use lastdb_api::{FileTransferProgress, TransferDirection, TransferState, Transfe
 
 /// How long a finished row stays visible to polls.
 const LINGER: Duration = Duration::from_secs(60);
+/// Cap on finished rows so a daemon that never polls still stays bounded.
+const MAX_FINISHED: usize = 64;
 
 tokio::task_local! {
     static ACTIVE: String;
@@ -41,17 +43,50 @@ struct Slot {
     finished_at: Option<Instant>,
 }
 
+/// Owns one transfer row. Drop marks a still-transferring row failed so a
+/// cancelled read or write cannot leave progress stuck.
+#[must_use]
+pub(crate) struct Watch {
+    sha: String,
+    ended: bool,
+}
+
+impl Watch {
+    pub(crate) fn start(
+        sha: &str,
+        direction: TransferDirection,
+        bytes_total: u64,
+        chunks_total: Option<u64>,
+    ) -> Self {
+        begin(sha, direction, bytes_total, chunks_total);
+        Self {
+            sha: sha.to_owned(),
+            ended: false,
+        }
+    }
+
+    pub(crate) fn end(&mut self, ok: bool) {
+        if !self.ended {
+            finish(&self.sha, ok);
+            self.ended = true;
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.end(false);
+    }
+}
+
 /// Start or replace a transfer row for `sha`.
-pub(crate) fn begin(
-    sha: &str,
-    direction: TransferDirection,
-    bytes_total: u64,
-    chunks_total: Option<u64>,
-) {
+fn begin(sha: &str, direction: TransferDirection, bytes_total: u64, chunks_total: Option<u64>) {
     if !relay_protocol::is_hex64(sha) {
         return;
     }
-    slots().insert(
+    let mut map = slots();
+    expire_in(&mut map);
+    map.insert(
         sha.to_owned(),
         Slot {
             direction,
@@ -113,27 +148,30 @@ pub(crate) fn chunk_done(sha: &str) {
 }
 
 /// Mark the transfer finished.
-pub(crate) fn finish(sha: &str, ok: bool) {
-    let mut slots = slots();
-    let Some(slot) = slots.get_mut(sha) else {
-        return;
-    };
-    if ok {
-        slot.bytes_done = slot.bytes_total;
-        if let (Some(done), Some(total)) = (slot.chunks_done.as_mut(), slot.chunks_total) {
-            *done = total;
+fn finish(sha: &str, ok: bool) {
+    let mut map = slots();
+    if let Some(slot) = map.get_mut(sha) {
+        if slot.state == TransferState::Transferring {
+            if ok {
+                slot.bytes_done = slot.bytes_total;
+                if let (Some(done), Some(total)) = (slot.chunks_done.as_mut(), slot.chunks_total) {
+                    *done = total;
+                }
+                slot.state = TransferState::Complete;
+            } else {
+                slot.state = TransferState::Failed;
+            }
+            slot.finished_at = Some(Instant::now());
         }
-        slot.state = TransferState::Complete;
-    } else {
-        slot.state = TransferState::Failed;
     }
-    slot.finished_at = Some(Instant::now());
+    expire_in(&mut map);
 }
 
 /// Active and lingering transfers, optionally filtered by content SHA-256.
 pub(crate) fn reply(sha: Option<&str>) -> TransfersProgressReply {
-    expire();
-    let mut transfers: Vec<_> = slots()
+    let mut map = slots();
+    expire_in(&mut map);
+    let mut transfers: Vec<_> = map
         .iter()
         .filter(|(key, _)| sha.is_none_or(|want| key.as_str() == want))
         .map(|(key, slot)| FileTransferProgress {
@@ -150,12 +188,24 @@ pub(crate) fn reply(sha: Option<&str>) -> TransfersProgressReply {
     TransfersProgressReply { transfers }
 }
 
-fn expire() {
+fn expire_in(map: &mut HashMap<String, Slot>) {
     let now = Instant::now();
-    slots().retain(|_, slot| match slot.finished_at {
+    map.retain(|_, slot| match slot.finished_at {
         Some(at) => now.duration_since(at) < LINGER,
         None => true,
     });
+    let mut finished: Vec<_> = map
+        .iter()
+        .filter_map(|(sha, slot)| slot.finished_at.map(|at| (at, sha.clone())))
+        .collect();
+    if finished.len() <= MAX_FINISHED {
+        return;
+    }
+    finished.sort_by_key(|(at, _)| *at);
+    let drop = finished.len() - MAX_FINISHED;
+    for (_, sha) in finished.into_iter().take(drop) {
+        map.remove(&sha);
+    }
 }
 
 fn slots() -> std::sync::MutexGuard<'static, HashMap<String, Slot>> {
