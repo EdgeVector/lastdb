@@ -18,7 +18,7 @@ import tempfile
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
-from file_chunks_progress import watch_download, watch_transfer  # noqa: E402
+from file_chunks_progress import watch_overlapping_download, watch_transfer  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import Device, Relay, wait  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
@@ -280,7 +280,7 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
     baseline_b = current_memory(b)
     expect_open(b, "legacy-off", off_sha, "restored")
     expect_open(b, "legacy", legacy_sha, "restored")
-    download_progress = watch_download(b, "chunked", big_sha, open_digest)
+    download_progress = watch_overlapping_download(b, "chunked", big_sha, open_digest)
 
     check_interrupted_and_corrupt(root, relay, b, initial, big_sha)
 

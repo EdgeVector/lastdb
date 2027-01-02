@@ -108,8 +108,8 @@ impl DownloadJob<'_> {
                 chunks_total,
             )
         });
-        let result = match self.content_sha {
-            Some(sha) => transfer_progress::scope(sha, self.download()).await,
+        let result = match watch.as_ref() {
+            Some(watch) => watch.scope(self.download()).await,
             None => self.download().await,
         };
         if let Some(watch) = watch.as_mut() {
@@ -120,8 +120,8 @@ impl DownloadJob<'_> {
 
     async fn download(&self) -> Result<(), String> {
         let mut base = 0u64;
-        if let Some(sha) = self.content_sha {
-            transfer_progress::begin_blob(sha, base);
+        if self.content_sha.is_some() {
+            transfer_progress::begin_blob(base);
         }
         self.client
             .blob_get(
@@ -132,8 +132,8 @@ impl DownloadJob<'_> {
             )
             .await?;
         base = base.saturating_add(self.manifest_bytes);
-        if let Some(sha) = self.content_sha {
-            transfer_progress::chunk_done(sha);
+        if self.content_sha.is_some() {
+            transfer_progress::chunk_done();
         }
         for (digest, &bytes) in self.digests.iter().zip(self.sizes.iter()) {
             self.fetch_one(&mut base, digest, bytes).await?;
@@ -145,15 +145,15 @@ impl DownloadJob<'_> {
         let dest = self.chunks.join(digest);
         if resume_ok(&dest, digest, bytes) {
             *base = base.saturating_add(bytes);
-            if let Some(sha) = self.content_sha {
-                transfer_progress::begin_blob(sha, *base);
-                transfer_progress::chunk_done(sha);
+            if self.content_sha.is_some() {
+                transfer_progress::begin_blob(*base);
+                transfer_progress::chunk_done();
             }
             return Ok(());
         }
         let _ = std::fs::remove_file(&dest);
-        if let Some(sha) = self.content_sha {
-            transfer_progress::begin_blob(sha, *base);
+        if self.content_sha.is_some() {
+            transfer_progress::begin_blob(*base);
         }
         self.client
             .blob_get(self.database_id, digest, bytes, &dest)
@@ -163,8 +163,8 @@ impl DownloadJob<'_> {
             return Err("a fetched chunk envelope does not match its digest".into());
         }
         *base = base.saturating_add(bytes);
-        if let Some(sha) = self.content_sha {
-            transfer_progress::chunk_done(sha);
+        if self.content_sha.is_some() {
+            transfer_progress::chunk_done();
         }
         Ok(())
     }

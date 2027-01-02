@@ -217,11 +217,9 @@ pub(super) async fn fetch(
         sealed,
         None,
     );
-    let fetch = crate::log_sync::transfer_progress::scope(
-        &content,
-        client.blob_get_checked(&ctx.database_id, &sha256, sealed, &dest),
-    );
-    let result = fetch.await;
+    let result = watch
+        .scope(client.blob_get_checked(&ctx.database_id, &sha256, sealed, &dest))
+        .await;
     watch.end(result.is_ok());
     match result {
         Ok(()) => Ok(FetchedFile::Ready(Some(dest))),

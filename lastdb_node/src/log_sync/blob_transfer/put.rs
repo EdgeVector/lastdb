@@ -158,9 +158,7 @@ impl RelayClient {
             );
         };
         let progress = |done: u64| {
-            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
-                crate::log_sync::transfer_progress::blob_progress(&sha, done);
-            }
+            crate::log_sync::transfer_progress::blob_progress(done);
         };
         let uploaded = relay_transfer::put_presigned(
             &self.transfer,

@@ -241,18 +241,26 @@ async fn fetch_referenced(
     let client = RelayClient::for_host(host, base).map_err(|_| UNAVAILABLE)?;
     let sha = view.marker.sha256.clone();
     let size = source.as_ref().map_or(0, |(row, _)| row.source.bytes);
-    let mut watch = crate::log_sync::transfer_progress::Watch::start(
-        &sha,
-        lastdb_api::TransferDirection::Down,
-        size,
-        None,
-    );
-    let fetch = crate::log_sync::transfer_progress::scope(
-        &sha,
-        remote_bytes(&client, db, source.map(|(row, _)| row)),
-    );
-    let fetched = fetch.await;
-    watch.end(fetched.is_ok());
+    // Chunked opens own one lifecycle across the manifest and every chunk.
+    // Do not finish progress after the manifest alone.
+    let chunked = source
+        .as_ref()
+        .is_some_and(|(row, _)| chunked_open::is_chunked_transfer(&view.marker, row));
+    let fetched = if chunked {
+        remote_bytes(&client, db, source.map(|(row, _)| row)).await
+    } else {
+        let mut watch = crate::log_sync::transfer_progress::Watch::start(
+            &sha,
+            lastdb_api::TransferDirection::Down,
+            size,
+            None,
+        );
+        let fetched = watch
+            .scope(remote_bytes(&client, db, source.map(|(row, _)| row)))
+            .await;
+        watch.end(fetched.is_ok());
+        fetched
+    };
     fetched.map_err(|error| {
         super::note_billing_error(
             host,

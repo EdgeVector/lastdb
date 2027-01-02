@@ -474,11 +474,12 @@ this route.
 - `POST /app/v6/transfers` with `{}` lists every active transfer on this
   node. An optional `sha` (64 lowercase hex content SHA-256 of the plaintext)
   returns only that file.
-- Each row is one file. `direction` is `up` or `down`. `bytes_done` /
-  `bytes_total` count sealed attachment bytes on the wire. When
-  `LASTDB_FILE_CHUNKS` splits the file, `chunks_done` / `chunks_total` count the
-  sealed transfer manifest plus each chunk envelope; otherwise those members are
-  absent.
+- Each row is one file. Concurrent transfers of the same content SHA keep
+  separate lifecycles internally and collapse to one row here. `direction` is
+  `up` or `down`. `bytes_done` / `bytes_total` count sealed attachment bytes on
+  the wire. When `LASTDB_FILE_CHUNKS` splits the file, `chunks_done` /
+  `chunks_total` count the sealed transfer manifest plus each chunk envelope
+  (one download lifecycle across both); otherwise those members are absent.
 - `state` is `transferring`, then `complete` or `failed`. Finished rows linger
   briefly so a poll can observe the end; then they disappear. An empty
   `transfers` list means nothing is in flight.
