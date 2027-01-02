@@ -11,7 +11,7 @@ use lastdb_api::cli::cloud::{
 };
 use lastdb_cloud_api::scalar::AccountId;
 pub(super) use lastdb_node::cloud::{canonical_backup_endpoint, encode_connected_credentials};
-use lastdb_node::cloud::{register_native_device, SavedCredentials, CLOUD_CREDENTIALS_FILE};
+use lastdb_node::cloud::{SavedCredentials, VerifiedHomeCredentials, CLOUD_CREDENTIALS_FILE};
 use lastdb_node::host::{user_hash_from_pubkey, IDENTITY_KEY_FILE};
 use lastdb_node::offline_home::Directory;
 use lastdb_node::profile::endpoints::{cloud_api_url_for, Environment};
@@ -188,8 +188,14 @@ fn connect(
             .map(|c| c.api_key);
         return emit(false, saved_key);
     }
+    let pre_connect_origin = crate::origin_app::load_pre_connect_recorded(home);
     let device_id = dir.device_id()?;
-    let fut = register_native_device(env, &pair, &device_id);
+    let fut = VerifiedHomeCredentials::register_home_device(
+        env,
+        &pair,
+        &device_id,
+        pre_connect_origin.as_deref(),
+    );
     let (api_key, user_hash) = crate::block_on("native enrollment", fut).map_err(|e| {
         if e.contains(lastdb_node::net_error::REQUEST_NOT_SENT) {
             // The request never left this machine, so nothing was registered.
