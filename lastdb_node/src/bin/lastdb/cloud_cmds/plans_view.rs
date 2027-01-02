@@ -1,6 +1,7 @@
 //! Additive multi-plan storage formatting, status display, and second-purchase confirmation.
 
 use lastdb_cloud_api::auth::{PaymentStatusResponse, SubscriptionStatus, NONPAYMENT_RETENTION_MS};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BINARY_TIB_BYTES: u64 = 1_099_511_627_776;
@@ -15,30 +16,57 @@ const DISPLAY_MB: u64 = 1_000_000;
 const DISPLAY_KB: u64 = 1_000;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct PlanSummary {
-    pub(super) plan_id: String,
-    pub(super) source: String,
-    pub(super) storage_bytes: u64,
-    pub(super) status: String,
-    pub(super) current_period_end_ms: Option<u64>,
-    pub(super) ended_at_ms: Option<u64>,
-    pub(super) renews: Option<bool>,
-    pub(super) discount_ends_at_ms: Option<u64>,
+pub(crate) struct PlanSummary {
+    plan_id: String,
+    source: String,
+    storage_bytes: u64,
+    status: String,
+    current_period_end_ms: Option<u64>,
+    ended_at_ms: Option<u64>,
+    renews: Option<bool>,
+    discount_ends_at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct AdditivePaymentStatus {
-    pub(super) storage_quota_bytes: Option<u64>,
-    pub(super) storage_used_bytes: Option<u64>,
-    pub(super) all_plans_ended_at_ms: Option<u64>,
-    pub(super) trial_kind: Option<String>,
-    pub(super) grant_source: Option<String>,
-    pub(super) has_plans_field: bool,
-    pub(super) plans: Vec<PlanSummary>,
+pub(crate) struct AdditivePaymentStatus {
+    pub(crate) storage_quota_bytes: Option<u64>,
+    pub(crate) storage_used_bytes: Option<u64>,
+    pub(crate) all_plans_ended_at_ms: Option<u64>,
+    pub(crate) trial_kind: Option<String>,
+    pub(crate) grant_source: Option<String>,
+    pub(crate) has_plans_field: bool,
+    pub(crate) plans: Vec<PlanSummary>,
 }
 
-fn val_u64(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<u64> {
-    map.get(key).and_then(serde_json::Value::as_u64)
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RawPlanEntry {
+    plan_id: Option<String>,
+    source: Option<String>,
+    storage_bytes: Option<u64>,
+    status: Option<String>,
+    current_period_end_ms: Option<u64>,
+    ended_at_ms: Option<u64>,
+    renews: Option<bool>,
+    discount_ends_at_ms: Option<u64>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum RawPlansCollection {
+    Map(BTreeMap<String, RawPlanEntry>),
+    List(Vec<RawPlanEntry>),
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct RawAdditiveStatus {
+    storage_quota_bytes: Option<u64>,
+    storage_used_bytes: Option<u64>,
+    all_plans_ended_at_ms: Option<u64>,
+    trial_kind: Option<String>,
+    grant_source: Option<String>,
+    plans: Option<RawPlansCollection>,
 }
 
 fn clean_opt(raw: Option<&str>) -> Option<String> {
@@ -47,47 +75,41 @@ fn clean_opt(raw: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn val_str(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
-    clean_opt(map.get(key).and_then(serde_json::Value::as_str))
-}
-
-fn parse_plan_entry(fallback_id: Option<&str>, raw: &serde_json::Value) -> Option<PlanSummary> {
-    let obj = raw.as_object()?;
-    let plan_id = val_str(obj, "plan_id").or_else(|| clean_opt(fallback_id))?;
-    Some(PlanSummary {
-        plan_id,
-        source: val_str(obj, "source").unwrap_or_default(),
-        storage_bytes: val_u64(obj, "storage_bytes").unwrap_or(0),
-        status: val_str(obj, "status").unwrap_or_else(|| "unknown".to_owned()),
-        current_period_end_ms: val_u64(obj, "current_period_end_ms"),
-        ended_at_ms: val_u64(obj, "ended_at_ms"),
-        renews: obj.get("renews").and_then(serde_json::Value::as_bool),
-        discount_ends_at_ms: val_u64(obj, "discount_ends_at_ms"),
-    })
+impl RawPlanEntry {
+    fn to_summary(&self, fallback_id: Option<&str>) -> Option<PlanSummary> {
+        let plan_id = clean_opt(self.plan_id.as_deref()).or_else(|| clean_opt(fallback_id))?;
+        Some(PlanSummary {
+            plan_id,
+            source: clean_opt(self.source.as_deref()).unwrap_or_default(),
+            storage_bytes: self.storage_bytes.unwrap_or(0),
+            status: clean_opt(self.status.as_deref()).unwrap_or_else(|| "unknown".to_owned()),
+            current_period_end_ms: self.current_period_end_ms,
+            ended_at_ms: self.ended_at_ms,
+            renews: self.renews,
+            discount_ends_at_ms: self.discount_ends_at_ms,
+        })
+    }
 }
 
 impl AdditivePaymentStatus {
-    pub(super) fn from_status_bytes(bytes: &[u8]) -> Self {
-        let Ok(serde_json::Value::Object(map)) = serde_json::from_slice(bytes) else {
+    pub(crate) fn from_status_bytes(bytes: &[u8]) -> Self {
+        let Ok(raw) = serde_json::from_slice::<RawAdditiveStatus>(bytes) else {
             return Self::default();
         };
-        let mut has_plans_field = false;
-        let mut plans = Vec::new();
-        match map.get("plans") {
-            Some(serde_json::Value::Object(entries)) => {
-                has_plans_field = true;
-                plans.extend(
-                    entries
-                        .iter()
-                        .filter_map(|(k, v)| parse_plan_entry(Some(k), v)),
-                );
-            }
-            Some(serde_json::Value::Array(items)) => {
-                has_plans_field = true;
-                plans.extend(items.iter().filter_map(|v| parse_plan_entry(None, v)));
-            }
-            _ => {}
-        }
+        let (has_plans_field, mut plans) = match raw.plans {
+            Some(RawPlansCollection::Map(entries)) => (
+                true,
+                entries
+                    .iter()
+                    .filter_map(|(k, v)| v.to_summary(Some(k)))
+                    .collect(),
+            ),
+            Some(RawPlansCollection::List(items)) => (
+                true,
+                items.iter().filter_map(|v| v.to_summary(None)).collect(),
+            ),
+            None => (false, Vec::new()),
+        };
         let now_ms = now_unix_ms();
         plans.sort_by(|a, b| {
             plan_is_active(b, now_ms)
@@ -95,11 +117,11 @@ impl AdditivePaymentStatus {
                 .then_with(|| a.plan_id.cmp(&b.plan_id))
         });
         Self {
-            storage_quota_bytes: val_u64(&map, "storage_quota_bytes"),
-            storage_used_bytes: val_u64(&map, "storage_used_bytes"),
-            all_plans_ended_at_ms: val_u64(&map, "all_plans_ended_at_ms"),
-            trial_kind: val_str(&map, "trial_kind"),
-            grant_source: val_str(&map, "grant_source"),
+            storage_quota_bytes: raw.storage_quota_bytes,
+            storage_used_bytes: raw.storage_used_bytes,
+            all_plans_ended_at_ms: raw.all_plans_ended_at_ms,
+            trial_kind: clean_opt(raw.trial_kind.as_deref()),
+            grant_source: clean_opt(raw.grant_source.as_deref()),
             has_plans_field,
             plans,
         }
@@ -109,7 +131,7 @@ impl AdditivePaymentStatus {
 /// Normalize binary plan byte constants (`1 TiB` -> `1 TB`, `1 GiB` -> `1 GB`, `100 MiB` -> `100 MB`)
 /// and mixed sums into decimal display units so additive totals render clean labels.
 #[must_use]
-pub(super) fn normalize_to_display_units(raw_bytes: u64) -> u64 {
+pub(crate) fn normalize_to_display_units(raw_bytes: u64) -> u64 {
     if raw_bytes == 0 {
         return 0;
     }
@@ -160,7 +182,7 @@ fn format_scaled(units: u64, scale: u64, decimals: u32, suffix: &str) -> String 
 }
 
 #[must_use]
-pub(super) fn format_display_units(units: u64) -> String {
+pub(crate) fn format_display_units(units: u64) -> String {
     if units == 0 {
         "0 GB".to_owned()
     } else if units >= DISPLAY_TB {
@@ -177,27 +199,37 @@ pub(super) fn format_display_units(units: u64) -> String {
 }
 
 #[must_use]
-pub(super) fn format_storage_bytes(raw_bytes: u64) -> String {
+pub(crate) fn format_storage_bytes(raw_bytes: u64) -> String {
     format_display_units(normalize_to_display_units(raw_bytes))
 }
 
-fn format_used_bytes(used: u64) -> String {
-    if used == 0 {
+/// Express raw used bytes on the same normalized display-unit basis as the allowance so
+/// binary-sized plans never render usage higher than the quota while below the raw byte limit.
+fn scale_used_to_display_units(used_raw: u64, quota_raw: u64, quota_units: u64) -> u64 {
+    if quota_raw == 0 || quota_units == 0 || quota_raw == quota_units {
+        return used_raw;
+    }
+    let scaled = (u128::from(used_raw) * u128::from(quota_units)) / u128::from(quota_raw);
+    u64::try_from(scaled).unwrap_or(u64::MAX)
+}
+
+fn format_used_units(units: u64) -> String {
+    if units == 0 {
         "0 B".to_owned()
-    } else if used >= DISPLAY_TB {
-        format_scaled(used, DISPLAY_TB, 1, "TB")
-    } else if used >= DISPLAY_GB {
-        format_scaled(used, DISPLAY_GB, 1, "GB")
-    } else if used >= DISPLAY_MB {
-        format_scaled(used, DISPLAY_MB, 1, "MB")
-    } else if used >= DISPLAY_KB {
-        format_scaled(used, DISPLAY_KB, 1, "KB")
+    } else if units >= DISPLAY_TB - DISPLAY_GB / 20 {
+        format_scaled(units, DISPLAY_TB, 1, "TB")
+    } else if units >= DISPLAY_GB - DISPLAY_MB / 20 {
+        format_scaled(units, DISPLAY_GB, 1, "GB")
+    } else if units >= DISPLAY_MB - DISPLAY_KB / 20 {
+        format_scaled(units, DISPLAY_MB, 1, "MB")
+    } else if units >= DISPLAY_KB {
+        format_scaled(units, DISPLAY_KB, 1, "KB")
     } else {
-        format!("{used} B")
+        format!("{units} B")
     }
 }
 
-pub(super) fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -208,7 +240,7 @@ fn plan_is_active(plan: &PlanSummary, now_ms: u64) -> bool {
         && plan.ended_at_ms.is_none_or(|ended| ended > now_ms)
 }
 
-pub(super) fn active_plan_sums(plans: &[PlanSummary], now_ms: u64) -> (usize, u64, u64) {
+pub(crate) fn active_plan_sums(plans: &[PlanSummary], now_ms: u64) -> (usize, u64, u64) {
     plans.iter().filter(|p| plan_is_active(p, now_ms)).fold(
         (0, 0_u64, 0_u64),
         |(c, raw, units), p| {
@@ -282,31 +314,38 @@ fn format_plan_line(plan: &PlanSummary, now_ms: u64) -> String {
     )
 }
 
-pub(super) fn print_status_details(
+pub(crate) fn print_status_details(
     parsed: &PaymentStatusResponse,
     additive: &AdditivePaymentStatus,
 ) {
     let now_ms = now_unix_ms();
     let (active_count, active_raw, active_units) = active_plan_sums(&additive.plans, now_ms);
-    let allowance = if let Some(quota) = additive.storage_quota_bytes {
-        Some(if !additive.plans.is_empty() && quota == active_raw {
-            format_display_units(active_units)
+    let has_plans = !additive.plans.is_empty();
+    let allowance_basis = if let Some(quota) = additive.storage_quota_bytes {
+        let units = if has_plans && quota == active_raw {
+            active_units
         } else {
-            format_storage_bytes(quota)
-        })
+            normalize_to_display_units(quota)
+        };
+        Some((quota, units))
     } else {
         additive
             .has_plans_field
-            .then(|| format_display_units(active_units))
+            .then_some((active_raw, active_units))
     };
-    if let Some(total) = allowance {
-        if let Some(used) = additive.storage_used_bytes {
-            println!("Storage:         {} / {total}", format_used_bytes(used));
+    if let Some((quota_raw, quota_units)) = allowance_basis {
+        let total = format_display_units(quota_units);
+        if let Some(used_raw) = additive.storage_used_bytes {
+            let used_units = scale_used_to_display_units(used_raw, quota_raw, quota_units);
+            println!(
+                "Storage:         {} / {total}",
+                format_used_units(used_units)
+            );
         } else {
             println!("Storage:         {total}");
         }
     }
-    if !additive.plans.is_empty() {
+    if has_plans {
         if active_count == additive.plans.len() {
             println!("Plans:           {active_count} active");
         } else {

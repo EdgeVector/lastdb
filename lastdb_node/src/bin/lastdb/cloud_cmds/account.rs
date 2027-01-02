@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 const MAX_JSON_BYTES: u64 = lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64;
 
 #[path = "plans_view.rs"]
-pub(super) mod plans_view;
+pub(crate) mod plans_view;
 
 pub(super) struct AuthenticatedAccount {
     pub(super) parsed: lastdb_cloud_api::auth::PaymentStatusResponse,
@@ -119,9 +119,9 @@ pub(super) fn run_payment(
 }
 
 #[derive(serde::Serialize)]
-struct CheckoutRequestPayload {
+struct CheckoutRequestPayload<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    origin_app: Option<String>,
+    origin_app: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     usage: Option<lastdb_cloud_api::auth::UsageLink>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,7 +146,7 @@ fn payment_checkout(
         }
     }
     let payload = CheckoutRequestPayload {
-        origin_app: origin_app.clone(),
+        origin_app: origin_app.as_deref(),
         usage: lastdb_node::usage::checkout_link(home),
         confirm_additional_plan,
     };
