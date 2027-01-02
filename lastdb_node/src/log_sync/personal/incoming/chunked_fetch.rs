@@ -1,13 +1,17 @@
 //! Download a chunked transfer: sealed manifest (`data.file`) plus each chunk envelope.
 
+use std::path::{Path, PathBuf};
+
+use lastdb_api::TransferDirection;
 use mutation_log::DataBody;
 use relay_protocol::is_hex64;
 use sha2::{Digest, Sha256};
 
-use super::super::body::Change;
+use super::super::body::{Change, RecordFile};
 use super::super::Ctx;
 use super::file::FetchedFile;
 use crate::log_sync::relay::RelayClient;
+use crate::log_sync::transfer_progress;
 
 /// Downloaded chunks survive the start of the next receive turn after an interruption.
 pub(in crate::log_sync::personal) const CHUNK_DIR: &str = "chunk-resume";
@@ -43,6 +47,12 @@ pub(super) async fn fetch(
         .as_ref()
         .ok_or_else(|| "a record sets a file that its entry does not name".to_owned())?;
     let manifest_sha = manifest.to_hex();
+    let content_sha = match &record.file {
+        RecordFile::Put(marker) | RecordFile::Missing(marker) if is_hex64(&marker.sha256) => {
+            Some(marker.sha256.clone())
+        }
+        _ => None,
+    };
     let incoming = ctx
         .host
         .home
@@ -55,32 +65,112 @@ pub(super) async fn fetch(
     let chunks = incoming.join(CHUNK_DIR);
     std::fs::create_dir_all(&chunks)
         .map_err(|e| format!("cannot prepare incoming chunk dir: {e}"))?;
-    client
-        .blob_get(
-            &ctx.database_id,
-            &manifest_sha,
-            manifest_bytes,
-            &manifest_dest,
-        )
-        .await?;
-    for (digest, &bytes) in digests.iter().zip(sizes.iter()) {
-        let dest = chunks.join(digest);
+    let bytes_total = sizes
+        .iter()
+        .fold(manifest_bytes, |sum, &n| sum.saturating_add(n));
+    let job = DownloadJob {
+        client,
+        database_id: &ctx.database_id,
+        content_sha: content_sha.as_deref(),
+        manifest_sha: &manifest_sha,
+        manifest_bytes,
+        manifest_dest: &manifest_dest,
+        digests,
+        sizes,
+        chunks: &chunks,
+        bytes_total,
+    };
+    job.run().await?;
+    Ok(FetchedFile::Ready(Some(manifest_dest)))
+}
+
+struct DownloadJob<'a> {
+    client: &'a RelayClient,
+    database_id: &'a str,
+    content_sha: Option<&'a str>,
+    manifest_sha: &'a str,
+    manifest_bytes: u64,
+    manifest_dest: &'a Path,
+    digests: &'a [String],
+    sizes: &'a [u64],
+    chunks: &'a Path,
+    bytes_total: u64,
+}
+
+impl DownloadJob<'_> {
+    async fn run(&self) -> Result<(), String> {
+        let chunks_total = Some(self.digests.len() as u64 + 1);
+        let mut watch = self.content_sha.map(|sha| {
+            transfer_progress::Watch::start(
+                sha,
+                TransferDirection::Down,
+                self.bytes_total,
+                chunks_total,
+            )
+        });
+        let result = match self.content_sha {
+            Some(sha) => transfer_progress::scope(sha, self.download()).await,
+            None => self.download().await,
+        };
+        if let Some(watch) = watch.as_mut() {
+            watch.end(result.is_ok());
+        }
+        result
+    }
+
+    async fn download(&self) -> Result<(), String> {
+        let mut base = 0u64;
+        if let Some(sha) = self.content_sha {
+            transfer_progress::begin_blob(sha, base);
+        }
+        self.client
+            .blob_get(
+                self.database_id,
+                self.manifest_sha,
+                self.manifest_bytes,
+                self.manifest_dest,
+            )
+            .await?;
+        base = base.saturating_add(self.manifest_bytes);
+        if let Some(sha) = self.content_sha {
+            transfer_progress::chunk_done(sha);
+        }
+        for (digest, &bytes) in self.digests.iter().zip(self.sizes.iter()) {
+            self.fetch_one(&mut base, digest, bytes).await?;
+        }
+        Ok(())
+    }
+
+    async fn fetch_one(&self, base: &mut u64, digest: &str, bytes: u64) -> Result<(), String> {
+        let dest = self.chunks.join(digest);
         if resume_ok(&dest, digest, bytes) {
-            continue;
+            *base = base.saturating_add(bytes);
+            if let Some(sha) = self.content_sha {
+                transfer_progress::begin_blob(sha, *base);
+                transfer_progress::chunk_done(sha);
+            }
+            return Ok(());
         }
         let _ = std::fs::remove_file(&dest);
-        client
-            .blob_get(&ctx.database_id, digest, bytes, &dest)
+        if let Some(sha) = self.content_sha {
+            transfer_progress::begin_blob(sha, *base);
+        }
+        self.client
+            .blob_get(self.database_id, digest, bytes, &dest)
             .await?;
         if !resume_ok(&dest, digest, bytes) {
             let _ = std::fs::remove_file(&dest);
             return Err("a fetched chunk envelope does not match its digest".into());
         }
+        *base = base.saturating_add(bytes);
+        if let Some(sha) = self.content_sha {
+            transfer_progress::chunk_done(sha);
+        }
+        Ok(())
     }
-    Ok(FetchedFile::Ready(Some(manifest_dest)))
 }
 
-fn resume_ok(path: &std::path::Path, digest: &str, bytes: u64) -> bool {
+fn resume_ok(path: &Path, digest: &str, bytes: u64) -> bool {
     let Ok(sealed) = std::fs::read(path) else {
         return false;
     };
@@ -92,7 +182,7 @@ fn hex_sha(bytes: &[u8]) -> String {
 }
 
 /// Paths of the downloaded chunks belonging to this change.
-pub(super) fn paths(ctx: &Ctx<'_>, change: &Change) -> Vec<std::path::PathBuf> {
+pub(super) fn paths(ctx: &Ctx<'_>, change: &Change) -> Vec<PathBuf> {
     let Change::Record(record) = change else {
         return Vec::new();
     };

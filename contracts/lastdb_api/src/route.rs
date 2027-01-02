@@ -141,6 +141,7 @@ use crate::sdk_routes::{
     AcceptDatabaseLinkRequest, CliOpsJson, CreateDatabaseRequest, IdentityReply, SchemaDetailReply,
     SchemasListReply, VersionReply,
 };
+use crate::transfers::{TransfersProgressReply, TransfersProgressRequest};
 use crate::version::{AppFeaturesReply, AppVersionReply};
 use crate::write::{WritePending, WriteReply, WriteRequest, WriteResult};
 
@@ -175,6 +176,10 @@ routes! {
         headers [APP_HEADER],
         action decode_reply,
         "App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension.";
+    TransfersProgressRoute: App Post app_path!("/transfers"), "transfersProgress",
+        Json(TransfersProgressRequest) => TransfersProgressReply,
+        headers [APP_HEADER],
+        "List active attached-file transfers by content SHA-256, with byte and chunk progress.";
     AppFeaturesRoute: App Get app_path!("/features"), "appFeatures",
         None(NoRequest) => AppFeaturesReply,
         headers [APP_HEADER],

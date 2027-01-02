@@ -18,6 +18,7 @@ import tempfile
 
 _OPS = Path(__file__).resolve().parent
 sys.path[:0] = [str(_OPS), str(_OPS.parent)]
+from file_chunks_progress import watch_download, watch_transfer  # noqa: E402
 from personal_proof_cleanup import cleanup_owned  # noqa: E402
 from personal_proof_nodes import Device, Relay, wait  # noqa: E402
 from record_runs import definition, require, system_seed  # noqa: E402
@@ -259,7 +260,7 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
     attach(a, "legacy", legacy, "photo.bin", "legacy-ok")
     expect_open(a, "chunked", big_sha, "initial")
     expect_open(a, "legacy", legacy_sha, "initial")
-    wait("A to upload", a.synced_up, seconds=600)
+    upload_progress = watch_transfer(a, big_sha, "up", "A to upload chunked file")
     on_blobs = {d: n for d, n in blobs(relay).items() if n == LEGACY_BYTES + OVERHEAD}
     require(len(on_blobs) == 1, f"flag-on legacy file is not one sealed blob: {on_blobs}")
     legacy_blobs = {**off_blobs, **on_blobs}
@@ -279,6 +280,7 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
     baseline_b = current_memory(b)
     expect_open(b, "legacy-off", off_sha, "restored")
     expect_open(b, "legacy", legacy_sha, "restored")
+    download_progress = watch_download(b, "chunked", big_sha, open_digest)
 
     check_interrupted_and_corrupt(root, relay, b, initial, big_sha)
 
@@ -298,6 +300,8 @@ def run(args, root: Path, relay: Relay, a: Device, b: Device):
         "baseline_memory_b": baseline_b,
         "peak_memory_b": b.peak_memory_bytes(),
         "memory_ceiling": MEMORY_CEILING,
+        "upload_progress_samples": upload_progress,
+        "download_progress_samples": download_progress,
     }
 
 

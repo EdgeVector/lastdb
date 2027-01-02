@@ -223,13 +223,15 @@ pub async fn put_presigned(
     source: &UploadSource,
     size: u64,
     on_retry: &(dyn Fn(u32, &Attempt) + Sync),
+    on_progress: &(dyn Fn(u64) + Sync),
 ) -> Result<Uploaded, UploadFailed> {
     let mut attempts = Vec::new();
     let mut failed = 0u32;
     let mut slow = slow_start::SlowStart::new();
     loop {
         let sent = u32::try_from(attempts.len()).unwrap_or(u32::MAX) + 1;
-        let (result, attempt) = put_once(client, url, headers, source, size, &mut slow).await;
+        let (result, attempt) =
+            put_once(client, url, headers, source, size, &mut slow, on_progress).await;
         attempts.push(attempt.clone());
         if attempt.replaced.is_some() {
             on_retry(sent, &attempt);
@@ -267,6 +269,7 @@ async fn put_once(
     source: &UploadSource,
     size: u64,
     slow: &mut slow_start::SlowStart,
+    on_progress: &(dyn Fn(u64) + Sync),
 ) -> (Answer, Attempt) {
     let taken = Arc::new(AtomicU64::new(0));
     let body = source.body(Arc::clone(&taken));
@@ -287,12 +290,13 @@ async fn put_once(
                     taken.load(Ordering::Relaxed)
                 )
             }),
-        message = stalled(&taken, size, url) => Err(message),
+        message = stalled(&taken, size, url, on_progress) => Err(message),
         why = slow.replace_after_first_window(&taken) => {
             replaced = Some(why.clone());
             Err(format!("blob upload replaced: {why} (for {})", place(url)))
         }
     };
+    on_progress(taken.load(Ordering::Relaxed));
     let attempt = Attempt {
         seconds: started.elapsed().as_secs_f64(),
         sent_bytes: taken.load(Ordering::Relaxed),
@@ -308,12 +312,18 @@ async fn put_once(
 /// Fails when `taken`, the bytes the transport has taken from an upload body, does not move for
 /// [`STALL_TIMEOUT`]. Once the whole body is taken it waits for the answer that long, plus the
 /// time the tail in the send buffer needs at the floor rate.
-async fn stalled(taken: &AtomicU64, size: u64, url: &str) -> String {
+async fn stalled(
+    taken: &AtomicU64,
+    size: u64,
+    url: &str,
+    on_progress: &(dyn Fn(u64) + Sync),
+) -> String {
     let tail = Duration::from_secs(size.min(TAIL_BYTES) / TAIL_FLOOR_BYTES_PER_SECOND);
     let (mut last, mut moved) = (0, Instant::now());
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let now = taken.load(Ordering::Relaxed);
+        on_progress(now);
         let allowed = if now >= size {
             STALL_TIMEOUT + tail
         } else {

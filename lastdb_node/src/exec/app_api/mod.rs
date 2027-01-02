@@ -21,6 +21,7 @@ mod propose;
 mod read;
 mod refusal;
 mod schema_metadata;
+mod transfers;
 mod write;
 mod write_file;
 mod write_signed;
@@ -33,6 +34,7 @@ pub(in crate::exec) use propose::mutation_id;
 pub(in crate::exec) use read::read_route;
 #[cfg(feature = "direct-r2-dev")]
 pub(in crate::exec) use read::restored;
+pub(in crate::exec) use transfers::transfers_progress;
 pub(in crate::exec) use write::write_route;
 
 pub(in crate::exec) fn app_features() -> lastdb_api::AppFeaturesReply {

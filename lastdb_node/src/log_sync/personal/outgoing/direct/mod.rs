@@ -1,6 +1,7 @@
 //! Retire the existing accepted spool only after the exact direct-R2 receipt.
 
 mod attach;
+mod attach_progress;
 
 use std::path::Path;
 

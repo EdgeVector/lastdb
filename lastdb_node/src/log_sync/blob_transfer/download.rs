@@ -123,8 +123,19 @@ impl RelayClient {
             size: expect_size,
             label: "blob download",
         };
-        let fetched =
-            relay_transfer::get_presigned_file(&self.download, &blob, &mut file, &warn_again).await;
+        let progress = |done: u64| {
+            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
+                crate::log_sync::transfer_progress::blob_progress(&sha, done);
+            }
+        };
+        let fetched = relay_transfer::get_presigned_file(
+            &self.download,
+            &blob,
+            &mut file,
+            &warn_again,
+            &progress,
+        )
+        .await;
         drop(file);
         if let Err(failed) = fetched {
             cleanup_part(&part).await;
@@ -267,7 +278,12 @@ impl RelayClient {
             size,
             label,
         };
-        relay_transfer::get_presigned_bytes(client, &blob, &warn_again)
+        let progress = |done: u64| {
+            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
+                crate::log_sync::transfer_progress::blob_progress(&sha, done);
+            }
+        };
+        relay_transfer::get_presigned_bytes(client, &blob, &warn_again, &progress)
             .await
             .map(|(bytes, _)| bytes)
     }

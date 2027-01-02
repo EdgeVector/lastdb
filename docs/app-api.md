@@ -63,11 +63,11 @@ changes; a new route, action or type is an addition (see
 [Versions and listings](#versions-and-listings)).
 
 The app API is the interface for apps installed through the app registry. It has
-two core routes (`/app/v6/read` and `/app/v6/write`) plus the `app_bind`, `changes`,
-`databases`, and `mailbox` extensions. Each core route takes a list; one item is
-a list of one. The owner socket also serves databases, sharing, status, the
-schema catalog, and admin. Record reads and writes go through the two core
-routes and no other call.
+two core routes (`/app/v6/read` and `/app/v6/write`) plus `transfers` for
+attached-file progress, and the `app_bind`, `changes`, `databases`, and `mailbox`
+extensions. Each core list route takes a list; one item is a list of one. The
+owner socket also serves databases, sharing, status, the schema catalog, and
+admin. Record reads and writes go through the two core routes and no other call.
 
 ## Routes
 
@@ -86,6 +86,8 @@ App routes, served on the owner socket and on every app socket:
 | POST | `/app/v6/x/changes` | `ChangesRequest` | `ChangesReply` | Read the numbered list of changed record keys. |
 | POST | `/app/v6/x/databases` | `DatabasesRequest` | `DatabasesReply` | Database administration and schema metadata, one action per call. |
 | POST | `/app/v6/x/mailbox` | `MailboxRequest` | `MailboxReply` | App-scoped signatures, sealed opaque objects and mailbox transport. Requires the mailbox extension. |
+| POST | `/app/v6/transfers` | `TransfersProgressRequest` | `TransfersProgressReply` | List active attached-file transfers by content SHA-256, with byte and chunk progress. |
+| GET | `/app/v6/features` | none | `AppFeaturesReply` | List app operation IDs supported by this node. |
 
 Every app route uses the same `ErrorEnvelope` for refusals. This release sends
 400, 403, 404, 409, 413, 500, 503 or 507.
@@ -439,6 +441,49 @@ app API. A `FileLink` names `path`, and optionally `name` and `media_type`.
   folder is fixed by its grant.
 - A read that does not set `file` to true does not write a file. The reply has no
   `cloud` member.
+
+### Transfer progress
+
+A write or read with a file is still one call. While Direct Sync moves the
+attached file on `attachment/*`, an app may poll how far that transfer has
+gotten. `GET /app/v6/features` lists `transfersProgress` when the node serves
+this route.
+
+<!-- contract: TransfersProgressRequest -->
+```json
+{}
+```
+
+<!-- contract: TransfersProgressReply -->
+```json
+{
+  "transfers": [
+    {
+      "sha": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "direction": "up",
+      "bytes_done": 1048576,
+      "bytes_total": 5242880,
+      "chunks_done": 1,
+      "chunks_total": 4,
+      "state": "transferring"
+    }
+  ]
+}
+```
+
+- `POST /app/v6/transfers` with `{}` lists every active transfer on this
+  node. An optional `sha` (64 lowercase hex content SHA-256 of the plaintext)
+  returns only that file.
+- Each row is one file. `direction` is `up` or `down`. `bytes_done` /
+  `bytes_total` count sealed attachment bytes on the wire. When
+  `LASTDB_FILE_CHUNKS` splits the file, `chunks_done` / `chunks_total` count the
+  sealed transfer manifest plus each chunk envelope; otherwise those members are
+  absent.
+- `state` is `transferring`, then `complete` or `failed`. Finished rows linger
+  briefly so a poll can observe the end; then they disappear. An empty
+  `transfers` list means nothing is in flight.
+- Progress is process-local. Apps must not read LastDB internals or the retired
+  `/relay/v5/blob/*` routes for it.
 
 ## The command line
 

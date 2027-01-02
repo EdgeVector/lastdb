@@ -325,6 +325,7 @@ impl DirectWriter {
             &source,
             bytes.len() as u64,
             &|_, _| {},
+            &|_| {},
         )
         .await
         .map_err(|failed| failed.message)?;
