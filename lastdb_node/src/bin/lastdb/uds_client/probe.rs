@@ -3,8 +3,8 @@
 use lastdb_api::limits::headers::X_LASTDB_APP;
 use lastdb_api::limits::sockets::{APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME};
 use lastdb_api::route::{AppVersionRoute, HealthRoute};
-use lastdb_api::version::AppVersionReply;
-use lastdb_api::{Error, ErrorCode, LaunchEnvironment, Route};
+use lastdb_api::{Error, ErrorCode, LaunchEnvironment, Method, NoRequest, Route, RouteInfo};
+use lastdb_node::version::DiscoveredAppVersion;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
@@ -13,6 +13,16 @@ use std::process::Command as ProcessCommand;
 use std::time::Duration;
 
 use super::{describe, Client};
+
+struct ProbeAppVersion;
+
+impl Route for ProbeAppVersion {
+    const METHOD: Method = AppVersionRoute::METHOD;
+    const PATH: &'static str = AppVersionRoute::PATH;
+    const INFO: RouteInfo = AppVersionRoute::INFO;
+    type Request = NoRequest;
+    type Reply = DiscoveredAppVersion;
+}
 
 pub(crate) fn probe_health(socket: &Path) -> Result<(), String> {
     Client::at(socket)
@@ -31,37 +41,39 @@ pub(crate) fn require_reachable(socket: &Path) -> Result<(), String> {
     })
 }
 
-/// The socket the CLI talks to in `home`: `LASTDB_SOCKET_PATH` when `data_dir_given` is false,
-/// otherwise `<home>/owner.sock`.
-fn resolve_client_socket(home: &Path, data_dir_given: bool) -> Result<(PathBuf, bool), String> {
-    let env_sock = (!data_dir_given)
-        .then(|| std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env))
+fn absolutize(path: &Path) -> PathBuf {
+    match (!path.is_absolute())
+        .then(|| std::env::current_dir().ok())
         .flatten()
-        .filter(|v| !v.is_empty());
-    match env_sock {
-        Some(p) => Ok((lastdb_node::profile::paths::expand_tilde_path(p)?, true)),
-        None => Ok((home.join(OWNER_SOCKET_FILE_NAME), false)),
+    {
+        Some(cwd) => cwd.join(path),
+        None => path.to_path_buf(),
     }
 }
 
-fn sandbox_home_matches(home: &Path) -> bool {
-    std::env::var_os(LaunchEnvironment::LASTDB_HOME)
-        .filter(|v| !v.is_empty())
-        .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
-        .is_some_and(|env_home| crate::app_sandbox::same_canonical_path(home, &env_home))
+fn sandbox_targets_env_home(home: &Path) -> bool {
+    crate::app_sandbox::caller_is_sandboxed()
+        && std::env::var_os(LaunchEnvironment::LASTDB_HOME)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
+            .is_some_and(|env_home| {
+                crate::app_sandbox::same_canonical_path(&absolutize(home), &absolutize(&env_home))
+            })
 }
 
-/// The socket `running_node` probes for `home`: `LASTDB_SOCKET_PATH` when `--data-dir` was not
-/// given, or inside Seatbelt when `--data-dir` names `LASTDB_HOME` and `LASTDB_SOCKET_PATH` is
-/// an external socket; otherwise `<home>/owner.sock`.
-fn resolve_running_node_socket(
-    home: &Path,
-    data_dir_given: bool,
-) -> Result<(PathBuf, bool), String> {
+/// The socket the CLI talks to in `home`: `LASTDB_SOCKET_PATH` when `data_dir_given` is false,
+/// or inside Seatbelt when `--data-dir` names `LASTDB_HOME` and `LASTDB_SOCKET_PATH` is an
+/// external socket; otherwise `<home>/owner.sock`.
+fn resolve_client_socket(home: &Path, data_dir_given: bool) -> Result<(PathBuf, bool), String> {
     if !data_dir_given {
-        return resolve_client_socket(home, false);
+        if let Some(raw) = std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)
+            .filter(|v| !v.is_empty())
+        {
+            return Ok((lastdb_node::profile::paths::expand_tilde_path(raw)?, true));
+        }
+        return Ok((home.join(OWNER_SOCKET_FILE_NAME), false));
     }
-    if crate::app_sandbox::caller_is_sandboxed() && sandbox_home_matches(home) {
+    if sandbox_targets_env_home(home) {
         if let Some(raw) = std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)
             .filter(|v| !v.is_empty())
         {
@@ -75,7 +87,7 @@ fn resolve_running_node_socket(
 }
 
 /// The home and the owner socket the CLI talks to. `LASTDB_SOCKET_PATH` names the socket
-/// when no `--data-dir` is given.
+/// when no `--data-dir` is given (or inside Seatbelt when `--data-dir` names `LASTDB_HOME`).
 pub(crate) fn resolve_client_home_and_socket(
     data_dir: Option<PathBuf>,
 ) -> Result<(PathBuf, PathBuf), String> {
@@ -85,7 +97,7 @@ pub(crate) fn resolve_client_home_and_socket(
     Ok((home, sock))
 }
 
-const APP_SOCKET_NEEDS_REGISTERED_APP: &str = "the app socket needs a registered app";
+pub(super) const APP_SOCKET_NEEDS_REGISTERED_APP: &str = "the app socket needs a registered app";
 
 /// True when `error` is an app socket rejecting an unauthenticated or owner-only route.
 pub(crate) fn is_app_socket_refusal(error: &Error) -> bool {
@@ -134,7 +146,7 @@ impl RunningNode {
         let Ok(ver) = Client::at(socket)
             .any_build()
             .timeout(Duration::from_secs(2))
-            .get::<AppVersionRoute>()
+            .get::<ProbeAppVersion>()
         else {
             return false;
         };
@@ -151,11 +163,11 @@ enum ConnectProbe {
     Failed,
 }
 
-fn query_app_version(socket: &Path, from_env: bool) -> Result<(AppVersionReply, bool), Error> {
+fn query_app_version(socket: &Path, from_env: bool) -> Result<(DiscoveredAppVersion, bool), Error> {
     let client = Client::at(socket)
         .any_build()
         .timeout(Duration::from_secs(2));
-    match client.get::<AppVersionRoute>() {
+    match client.get::<ProbeAppVersion>() {
         Ok(version) => Ok((version, false)),
         Err(error)
             if from_env
@@ -171,7 +183,7 @@ fn query_app_version(socket: &Path, from_env: bool) -> Result<(AppVersionReply, 
             };
             client
                 .header(X_LASTDB_APP, app)
-                .get::<AppVersionRoute>()
+                .get::<ProbeAppVersion>()
                 .map(|version| (version, true))
         }
         Err(error) => Err(error),
@@ -185,7 +197,7 @@ fn connect_failed(error: &Error) -> bool {
             .starts_with("failed to connect to daemon socket at ")
 }
 
-fn probe_connect(socket: &Path, implicit_home: bool) -> ConnectProbe {
+fn probe_connect(socket: &Path, allow_sandbox_absent: bool) -> ConnectProbe {
     match UnixStream::connect(socket) {
         Ok(_) => ConnectProbe::Connected,
         Err(err)
@@ -193,7 +205,7 @@ fn probe_connect(socket: &Path, implicit_home: bool) -> ConnectProbe {
                 err.kind(),
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused
             ) || (err.kind() == ErrorKind::PermissionDenied
-                && implicit_home
+                && allow_sandbox_absent
                 && crate::app_sandbox::caller_is_sandboxed()) =>
         {
             ConnectProbe::Absent
@@ -204,7 +216,7 @@ fn probe_connect(socket: &Path, implicit_home: bool) -> ConnectProbe {
 
 fn valid_running_node(
     socket: PathBuf,
-    (version, app_socket): (AppVersionReply, bool),
+    (version, app_socket): (DiscoveredAppVersion, bool),
 ) -> Result<RunningNode, String> {
     if version.app_api_version == 0 || version.build.trim().is_empty() {
         let error = Error::new(
@@ -314,11 +326,11 @@ fn offline_node(socket: PathBuf) -> RunningNode {
 /// for offline catalog use; a timeout or failed negotiation with a running daemon is an error.
 pub(crate) fn running_node(home: &Path) -> Result<RunningNode, String> {
     let data_dir_given = crate::data_dir_from_args().is_some();
-    let (sock, from_env) = resolve_running_node_socket(home, data_dir_given)?;
-    let implicit_home = !data_dir_given && !from_env;
+    let (sock, from_env) = resolve_client_socket(home, data_dir_given)?;
+    let allow_sandbox_absent = !from_env && (!data_dir_given || sandbox_targets_env_home(home));
     match query_app_version(&sock, from_env) {
         Ok(version) => valid_running_node(sock, version),
-        Err(error) if connect_failed(&error) => match probe_connect(&sock, implicit_home) {
+        Err(error) if connect_failed(&error) => match probe_connect(&sock, allow_sandbox_absent) {
             ConnectProbe::Absent => Ok(offline_node(sock)),
             ConnectProbe::Connected => match query_app_version(&sock, from_env) {
                 Ok(version) => valid_running_node(sock, version),

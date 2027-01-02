@@ -197,3 +197,29 @@ fn check_app<R: Route>(client: &Client) -> Result<(), Error> {
         ),
     ))
 }
+
+/// The refusal of a daemon of another build, read only for its message.
+#[derive(serde::Deserialize)]
+struct OlderRefusal {
+    error: OlderRefusalError,
+}
+
+#[derive(serde::Deserialize)]
+struct OlderRefusalError {
+    message: String,
+}
+
+/// Known discovery refusal from another build's error envelope (before `ErrorEnvelope` had `kind`).
+pub(super) fn older_refusal(status: u16, payload: &[u8]) -> Option<Error> {
+    let refusal = serde_json::from_slice::<OlderRefusal>(payload).ok()?;
+    match (status, refusal.error.message.as_str()) {
+        (404, msg @ (lastdb_node::lastdb_uds::UNKNOWN_ROUTE | super::APP_SOCKET_ONLY_APP_API)) => {
+            Some(Error::new(ErrorCode::NotFound, msg))
+        }
+        (403, super::probe::APP_SOCKET_NEEDS_REGISTERED_APP) => Some(Error::new(
+            ErrorCode::PermissionDenied,
+            super::probe::APP_SOCKET_NEEDS_REGISTERED_APP,
+        )),
+        _ => None,
+    }
+}

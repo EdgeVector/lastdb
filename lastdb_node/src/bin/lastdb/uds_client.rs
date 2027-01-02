@@ -194,16 +194,13 @@ impl Client {
             {
                 envelope.error
             }
-            // A daemon of an older build answers an unknown route in its own envelope, which
-            // may lack members this build requires; the message alone says the route is unknown.
-            Ok(_) | Err(_) if status == 404 && older_404_message(payload).is_some() => Error::new(
-                ErrorCode::NotFound,
-                older_404_message(payload).unwrap_or(lastdb_node::lastdb_uds::UNKNOWN_ROUTE),
-            ),
-            Ok(_) | Err(_) => Error::new(
-                ErrorCode::Internal,
-                format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
-            ),
+            // A daemon of an older build answers in its own envelope, which may lack `kind`.
+            Ok(_) | Err(_) => build_check::older_refusal(status, payload).unwrap_or_else(|| {
+                Error::new(
+                    ErrorCode::Internal,
+                    format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
+                )
+            }),
         })
     }
 
@@ -413,25 +410,4 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
-}
-
-/// The 404 refusal of a daemon of another build, read only for its message.
-#[derive(serde::Deserialize)]
-struct OlderRefusal {
-    error: OlderRefusalError,
-}
-
-#[derive(serde::Deserialize)]
-struct OlderRefusalError {
-    message: String,
-}
-
-/// Known 404 unknown-route message from another build's error envelope.
-fn older_404_message(payload: &[u8]) -> Option<&'static str> {
-    let refusal = serde_json::from_slice::<OlderRefusal>(payload).ok()?;
-    match refusal.error.message.as_str() {
-        lastdb_node::lastdb_uds::UNKNOWN_ROUTE => Some(lastdb_node::lastdb_uds::UNKNOWN_ROUTE),
-        APP_SOCKET_ONLY_APP_API => Some(APP_SOCKET_ONLY_APP_API),
-        _ => None,
-    }
 }
