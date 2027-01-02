@@ -157,10 +157,22 @@ impl RelayClient {
                 "blob upload got a transient store status or no answer, or its connection was slow from the start; sending the blob again"
             );
         };
-        let uploaded =
-            relay_transfer::put_presigned(&self.transfer, url, headers, source, size, &warn)
-                .await
-                .map_err(|failed| failed.message)?;
+        let progress = |done: u64| {
+            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
+                crate::log_sync::transfer_progress::blob_progress(&sha, done);
+            }
+        };
+        let uploaded = relay_transfer::put_presigned(
+            &self.transfer,
+            url,
+            headers,
+            source,
+            size,
+            &warn,
+            &progress,
+        )
+        .await
+        .map_err(|failed| failed.message)?;
         let status = uploaded.status;
         if status.is_redirection() {
             return Err(format!("blob upload unexpected redirect HTTP {status}"));

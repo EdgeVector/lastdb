@@ -237,6 +237,24 @@ def changes_feed(app, tag, kept=False):
             f"schema-filtered changes mismatched: {f_status} {filtered!r}")
 
 
+@case("file-transfer-progress")
+def file_transfer_progress(app, tag, kept=False):
+    feature_status, features = _sock_json(app.sock, "GET", "/app/features", app_id=app.app_id)
+    require(feature_status == 200 and "transfersProgress" in (features.get("operations") or []),
+            f"features must list transfersProgress: {feature_status} {features!r}")
+    status, reply = app.post("/app/transfers", {})
+    require(status == 200 and reply.get("transfers") == [],
+            f"idle transfer progress must be an empty list: {status} {reply!r}")
+    status, filtered = app.post(
+        "/app/transfers",
+        {"sha": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+    )
+    require(status == 200 and filtered.get("transfers") == [],
+            f"unknown sha must return an empty list: {status} {filtered!r}")
+    app.refused("/app/transfers", {"sha": "not-a-sha"}, 400, "invalid_request")
+    app.refused("/app/transfers", {"extra": True}, 400, "unknown_fields", unchecked=True)
+
+
 @case("record-files-and-inline")
 def record_files_and_inline(app, tag, kept=False):
     stage = app.node.root / "files-stage" / tag

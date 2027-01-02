@@ -59,6 +59,7 @@ pub mod schema_def;
 pub mod schema_parts;
 pub mod sdk_routes;
 pub mod tags;
+pub mod transfers;
 pub mod types;
 pub mod unions;
 pub mod version;
@@ -168,6 +169,10 @@ pub use sdk_routes::{
 pub use tags::{
     AnyRole, ConstFalse, ConstTrue, DeclareResolution, EmptyObject, OnlyFalse, OnlyTrue,
     PublishFailure, PublishOutcome, PublishStatus, Role,
+};
+pub use transfers::{
+    FileTransferProgress, TransferDirection, TransferState, TransfersProgressReply,
+    TransfersProgressRequest,
 };
 pub use types::{
     AnyJson, DatabaseName, DatabaseSelector, FieldValues, Key, KeyInput, OrderValue, SchemaName,

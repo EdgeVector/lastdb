@@ -841,3 +841,40 @@ impl crate::write::WriteRequest {
         }
     }
 }
+
+impl crate::transfers::TransfersProgressRequest {
+    /// A request that lists every active transfer.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { sha: None }
+    }
+}
+
+impl crate::transfers::FileTransferProgress {
+    /// A transferring row with the required counters; chunk counters are absent.
+    #[must_use]
+    pub fn new(
+        sha: String,
+        direction: crate::transfers::TransferDirection,
+        bytes_done: u64,
+        bytes_total: u64,
+    ) -> Self {
+        Self {
+            sha,
+            direction,
+            bytes_done,
+            bytes_total,
+            chunks_done: None,
+            chunks_total: None,
+            state: crate::transfers::TransferState::Transferring,
+        }
+    }
+}
+
+impl crate::transfers::TransfersProgressReply {
+    /// A reply that lists the given transfers.
+    #[must_use]
+    pub fn new(transfers: Vec<crate::transfers::FileTransferProgress>) -> Self {
+        Self { transfers }
+    }
+}

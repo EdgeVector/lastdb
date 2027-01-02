@@ -2,6 +2,7 @@
 
 use fold_db::crypto::unified::open;
 use fold_db::record_value::FileMarker;
+use lastdb_api::TransferDirection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -9,6 +10,7 @@ use zeroize::Zeroizing;
 use super::super::attachment_index::{self, Row};
 use super::super::files;
 use crate::log_sync::relay::RelayClient;
+use crate::log_sync::transfer_progress;
 
 const INVALID: &str = "the chunked attachment transfer is inconsistent";
 const UNAVAILABLE: &str = "the record file could not be read";
@@ -63,40 +65,57 @@ pub(super) async fn open_from_manifest(
     let mut resume = stream
         .as_ref()
         .map(|s| super::resume::Resume::new(s.home(), database_id, &row.source.blob_id));
-    let mut out = Vec::new();
-    let mut whole = Sha256::new();
-    let mut written = 0u64;
-    for chunk in &manifest.chunks {
-        if !chunk_ok(chunk) {
+    let bytes_total: u64 = manifest.chunks.iter().map(|chunk| chunk.sealed_bytes).sum();
+    let chunks_total = Some(manifest.chunks.len() as u64);
+    transfer_progress::begin(
+        &marker.sha256,
+        TransferDirection::Down,
+        bytes_total,
+        chunks_total,
+    );
+    let download = async {
+        let mut out = Vec::new();
+        let mut whole = Sha256::new();
+        let mut written = 0u64;
+        let mut base = 0u64;
+        for chunk in &manifest.chunks {
+            if !chunk_ok(chunk) {
+                return Err(INVALID.into());
+            }
+            transfer_progress::begin_blob(&marker.sha256, base);
+            let (sealed, window) =
+                fetch_chunk(client, database_id, key, &bound, chunk, resume.as_ref()).await?;
+            if let Some(resume) = &resume {
+                resume.keep(&chunk.sealed_blob_id, &sealed);
+            }
+            drop(sealed);
+            whole.update(&window);
+            written = written.checked_add(window.len() as u64).ok_or(INVALID)?;
+            base = base.saturating_add(chunk.sealed_bytes);
+            transfer_progress::chunk_done(&marker.sha256);
+            if let Some(stream) = &stream {
+                std::io::Write::write_all(&mut stream.as_ref(), &window)
+                    .map_err(|_| UNAVAILABLE.to_owned())?;
+            } else {
+                out.extend_from_slice(&window);
+            }
+        }
+        let valid = written == marker.size_bytes
+            && app_identity_crypto::hex_lower(&whole.finalize()) == marker.sha256;
+        if let Some(resume) = &mut resume {
+            resume.finish();
+        }
+        if !valid {
             return Err(INVALID.into());
         }
-        let (sealed, window) =
-            fetch_chunk(client, database_id, key, &bound, chunk, resume.as_ref()).await?;
-        if let Some(resume) = &resume {
-            resume.keep(&chunk.sealed_blob_id, &sealed);
+        if let Some(stream) = stream {
+            stream.finish(marker)?;
         }
-        drop(sealed);
-        whole.update(&window);
-        written = written.checked_add(window.len() as u64).ok_or(INVALID)?;
-        if let Some(stream) = &stream {
-            std::io::Write::write_all(&mut stream.as_ref(), &window)
-                .map_err(|_| UNAVAILABLE.to_owned())?;
-        } else {
-            out.extend_from_slice(&window);
-        }
-    }
-    let valid = written == marker.size_bytes
-        && app_identity_crypto::hex_lower(&whole.finalize()) == marker.sha256;
-    if let Some(resume) = &mut resume {
-        resume.finish();
-    }
-    if !valid {
-        return Err(INVALID.into());
-    }
-    if let Some(stream) = stream {
-        stream.finish(marker)?;
-    }
-    Ok(out)
+        Ok(out)
+    };
+    let result = transfer_progress::scope(&marker.sha256, download).await;
+    transfer_progress::finish(&marker.sha256, result.is_ok());
+    result
 }
 
 async fn fetch_chunk(

@@ -209,15 +209,21 @@ pub(super) async fn fetch(
         super::super::attachment_links::defer(ctx, header, record, sha256, bytes).await?;
         return Ok(FetchedFile::Ready(None));
     }
-    match client
-        .blob_get_checked(
-            &ctx.database_id,
-            &sha256,
-            marker.size_bytes + files::ENVELOPE_OVERHEAD,
-            &dest,
-        )
-        .await
-    {
+    let sealed = marker.size_bytes + files::ENVELOPE_OVERHEAD;
+    let content = marker.sha256.clone();
+    crate::log_sync::transfer_progress::begin(
+        &content,
+        lastdb_api::TransferDirection::Down,
+        sealed,
+        None,
+    );
+    let fetch = crate::log_sync::transfer_progress::scope(
+        &content,
+        client.blob_get_checked(&ctx.database_id, &sha256, sealed, &dest),
+    );
+    let result = fetch.await;
+    crate::log_sync::transfer_progress::finish(&content, result.is_ok());
+    match result {
         Ok(()) => Ok(FetchedFile::Ready(Some(dest))),
         Err(error) => classify_fetch_error(ctx, header, error),
     }

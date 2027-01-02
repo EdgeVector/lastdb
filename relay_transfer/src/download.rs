@@ -78,9 +78,10 @@ pub async fn get_presigned_file(
     blob: &Blob<'_>,
     file: &mut tokio::fs::File,
     on_again: &(dyn Fn(&DownloadAttempt) + Sync),
+    on_progress: &(dyn Fn(u64) + Sync),
 ) -> Result<Vec<DownloadAttempt>, DownloadFailed> {
     let mut transfer = Transfer::new(Sink::File(file));
-    transfer.run(client, blob, on_again).await?;
+    transfer.run(client, blob, on_again, on_progress).await?;
     Ok(transfer.attempts)
 }
 
@@ -89,6 +90,7 @@ pub async fn get_presigned_bytes(
     client: &reqwest::Client,
     blob: &Blob<'_>,
     on_again: &(dyn Fn(&DownloadAttempt) + Sync),
+    on_progress: &(dyn Fn(u64) + Sync),
 ) -> Result<(Vec<u8>, Vec<DownloadAttempt>), DownloadFailed> {
     if blob.size > MAX_MEMORY_BLOB_BYTES {
         return Err(DownloadFailed {
@@ -102,7 +104,7 @@ pub async fn get_presigned_bytes(
     }
     let cap = usize::try_from(blob.size.min(INITIAL_CAPACITY_CAP)).unwrap_or(0);
     let mut transfer = Transfer::new(Sink::Memory(Vec::with_capacity(cap)));
-    transfer.run(client, blob, on_again).await?;
+    transfer.run(client, blob, on_again, on_progress).await?;
     match transfer.sink {
         Sink::Memory(bytes) => Ok((bytes, transfer.attempts)),
         Sink::File(_) => Err(DownloadFailed {
@@ -149,13 +151,15 @@ impl<'a> Transfer<'a> {
         client: &reqwest::Client,
         blob: &Blob<'_>,
         on_again: &(dyn Fn(&DownloadAttempt) + Sync),
+        on_progress: &(dyn Fn(u64) + Sync),
     ) -> Result<(), DownloadFailed> {
         let mut failed = 0u32;
         loop {
             let offset = self.count;
             let started = Instant::now();
             let mut seen = Seen::default();
-            let end = self.once(client, blob, &mut seen).await;
+            let end = self.once(client, blob, &mut seen, on_progress).await;
+            on_progress(self.count);
             let mut attempt = DownloadAttempt {
                 seconds: started.elapsed().as_secs_f64(),
                 offset,
@@ -231,7 +235,13 @@ impl<'a> Transfer<'a> {
 
     /// One connection: ask for the bytes from `self.count` on and take them until the body ends,
     /// the connection fails, or the slow rule replaces it.
-    async fn once(&mut self, client: &reqwest::Client, blob: &Blob<'_>, seen: &mut Seen) -> End {
+    async fn once(
+        &mut self,
+        client: &reqwest::Client,
+        blob: &Blob<'_>,
+        seen: &mut Seen,
+        on_progress: &(dyn Fn(u64) + Sync),
+    ) -> End {
         let label = blob.label;
         let offset = self.count;
         let mut request = client.get(blob.url);
@@ -264,6 +274,7 @@ impl<'a> Transfer<'a> {
         let mut chunks = response.bytes_stream();
         loop {
             let Ok(next) = tokio::time::timeout_at(window.ends, chunks.next()).await else {
+                on_progress(self.count);
                 if let Some(why) = self.slow.judge(&mut window) {
                     return End::Replace(why);
                 }
@@ -302,6 +313,7 @@ impl<'a> Transfer<'a> {
             self.count += len;
             seen.bytes += len;
             window.bytes += len;
+            on_progress(self.count);
         }
     }
 

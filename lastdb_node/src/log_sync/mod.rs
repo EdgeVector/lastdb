@@ -47,6 +47,7 @@ mod relay;
 mod send;
 #[cfg(feature = "embedded")]
 pub(crate) mod sync_report;
+pub(crate) mod transfer_progress;
 pub(crate) mod usage;
 mod waiting;
 mod wake;

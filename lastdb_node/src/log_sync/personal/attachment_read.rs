@@ -209,23 +209,37 @@ async fn referenced_bytes(
                 return Err(CHANGED.into());
             }
             let client = RelayClient::for_host(host, &base).map_err(|_| UNAVAILABLE)?;
-            remote_bytes(&client, db, source.map(|(row, _)| row))
-                .await
-                .map_err(|error| {
-                    super::note_billing_error(
-                        host,
-                        db,
-                        matches!(database.keys, KeySource::SeedAndId),
-                        &error,
-                    );
-                    if crate::host::cloud_sync::is_payment_refusal(&error)
-                        || super::is_retired(&error)
-                    {
-                        super::normalize_error(&error)
-                    } else {
-                        UNAVAILABLE.to_owned()
-                    }
-                })?
+            let sha = view.marker.sha256.clone();
+            let size = source
+                .as_ref()
+                .map(|(row, _)| row.source.bytes)
+                .unwrap_or(0);
+            crate::log_sync::transfer_progress::begin(
+                &sha,
+                lastdb_api::TransferDirection::Down,
+                size,
+                None,
+            );
+            let fetch = crate::log_sync::transfer_progress::scope(
+                &sha,
+                remote_bytes(&client, db, source.map(|(row, _)| row)),
+            );
+            let fetched = fetch.await;
+            crate::log_sync::transfer_progress::finish(&sha, fetched.is_ok());
+            fetched.map_err(|error| {
+                super::note_billing_error(
+                    host,
+                    db,
+                    matches!(database.keys, KeySource::SeedAndId),
+                    &error,
+                );
+                if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error)
+                {
+                    super::normalize_error(&error)
+                } else {
+                    UNAVAILABLE.to_owned()
+                }
+            })?
         }
     }) else {
         return Ok(None);

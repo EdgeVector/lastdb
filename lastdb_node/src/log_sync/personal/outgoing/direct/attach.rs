@@ -1,13 +1,17 @@
 //! Upload spool attachments on the existing B2 blob route before a direct-R2 put.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use lastdb_api::TransferDirection;
 use mutation_log::SignedEntry;
 
 use super::super::{next_batch, Batch, Ctx};
+use super::attach_progress::{self, Plan};
 use crate::log_sync::direct_r2::PreparedBundle;
+use crate::log_sync::personal::attachment_name::Transfer;
 use crate::log_sync::relay::RelayClient;
-use crate::log_sync::send::{self, UploadFile};
+use crate::log_sync::send;
+use crate::log_sync::transfer_progress;
 
 /// Put every sealed file named by `prepared` onto B2 through the explicit relay.
 ///
@@ -47,11 +51,11 @@ pub(super) async fn put_files(
 ) -> Result<(), String> {
     let sources =
         super::super::super::attachment_name::stage(ctx, batch, client.uses_named_files()).await?;
-    let files: Vec<UploadFile<'_>> = sources.iter().map(|source| source.upload()).collect();
+    let plans = attach_progress::plans(ctx, batch, &sources).await?;
     // Put twice, as the relay sender does, so a concurrent sweep cannot drop a
     // fresh object before the bundle that names it is durable on R2.
-    send::put_attachment_files(client, &ctx.database_id, &files).await?;
-    send::put_attachment_files(client, &ctx.database_id, &files).await?;
+    put_with_progress(client, &ctx.database_id, &sources, &plans).await?;
+    put_with_progress(client, &ctx.database_id, &sources, &plans).await?;
     let confirmed: HashSet<String> = sources.iter().filter_map(|s| s.name.clone()).collect();
     for source in &sources {
         if source.name.is_some() {
@@ -64,6 +68,63 @@ pub(super) async fn put_files(
         super::super::super::attachment_cache::sent(ctx, batch, &sources, confirmed).await?;
     }
     Ok(())
+}
+
+async fn put_with_progress(
+    client: &RelayClient,
+    database_id: &str,
+    sources: &[Transfer],
+    plans: &[Plan],
+) -> Result<(), String> {
+    let by_digest: HashMap<&str, &Plan> = plans
+        .iter()
+        .flat_map(|plan| {
+            plan.digests
+                .iter()
+                .map(move |digest| (digest.as_str(), plan))
+        })
+        .collect();
+    for plan in plans {
+        transfer_progress::begin(
+            &plan.sha,
+            TransferDirection::Up,
+            plan.bytes_total,
+            plan.chunks_total,
+        );
+    }
+    let mut base: HashMap<&str, u64> = plans.iter().map(|plan| (plan.sha.as_str(), 0)).collect();
+    let result = async {
+        for source in sources {
+            let plan = by_digest.get(source.file.sha256.as_str());
+            let sha = plan.map(|plan| plan.sha.as_str());
+            if let Some(sha) = sha {
+                let start = *base.get(sha).unwrap_or(&0);
+                transfer_progress::begin_blob(sha, start);
+            }
+            let upload = source.upload();
+            let put = async { send::put_attachment_files(client, database_id, &[upload]).await };
+            let outcome = match sha {
+                Some(sha) => transfer_progress::scope(sha, put).await,
+                None => put.await,
+            };
+            outcome?;
+            if let Some(sha) = sha {
+                let next = base
+                    .get(sha)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(source.file.bytes);
+                base.insert(sha, next);
+                transfer_progress::chunk_done(sha);
+            }
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+    for plan in plans {
+        transfer_progress::finish(&plan.sha, result.is_ok());
+    }
+    result
 }
 
 fn covers_prepared(batch: &Batch, prepared: &PreparedBundle) -> Result<(), String> {

@@ -71,6 +71,11 @@
       "promise": "A record links an external file outside the node home, reports its path on `file: true` and clears it on null, and stores an `inline_file` with its SHA-256 and base64 bytes."
     },
     {
+      "id": "file-transfer-progress",
+      "since": 6,
+      "promise": "`GET /app/v6/features` lists `transfersProgress`, and `POST /app/v6/transfers` returns active attached-file transfers keyed by content SHA-256 with direction, byte counters, optional chunk counters, and state."
+    },
+    {
       "id": "compound-alternate-key-order",
       "since": 1,
       "promise": "A compound `order_by` alternate key returns records in its declared typed order across range bounds and paged cursors."

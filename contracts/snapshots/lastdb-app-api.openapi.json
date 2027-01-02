@@ -2213,6 +2213,58 @@
         ],
         "type": "object"
       },
+      "FileTransferProgress": {
+        "additionalProperties": true,
+        "description": "One active or recently finished attached-file transfer, keyed by content SHA-256.",
+        "properties": {
+          "bytes_done": {
+            "description": "Transfer bytes already moved (sealed attachment bytes on the wire).",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes_total": {
+            "description": "Transfer bytes this file needs in total (sealed attachment bytes on the wire).",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "chunks_done": {
+            "description": "Chunk envelopes finished when `LASTDB_FILE_CHUNKS` splits the file. Absent otherwise.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "chunks_total": {
+            "description": "Chunk envelopes this file needs, including the sealed transfer manifest. Absent otherwise.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/TransferDirection"
+          },
+          "sha": {
+            "description": "64 lowercase hex content SHA-256 of the plaintext file.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TransferState"
+          }
+        },
+        "required": [
+          "sha",
+          "direction",
+          "bytes_done",
+          "bytes_total",
+          "state"
+        ],
+        "type": "object"
+      },
       "GrantPublicationState": {
         "description": "Publication state of a grant this device authored.",
         "oneOf": [
@@ -4137,6 +4189,60 @@
         ],
         "type": "object"
       },
+      "TransferDirection": {
+        "description": "Direction of one file transfer on this node.",
+        "oneOf": [
+          {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string"
+          }
+        ],
+        "x-lastdb-open": true
+      },
+      "TransferState": {
+        "description": "State of one file transfer on this node.",
+        "oneOf": [
+          {
+            "enum": [
+              "transferring",
+              "complete",
+              "failed"
+            ],
+            "type": "string"
+          }
+        ],
+        "x-lastdb-open": true
+      },
+      "TransfersProgressReply": {
+        "additionalProperties": true,
+        "description": "`POST /app/v6/transfers` reply.",
+        "properties": {
+          "transfers": {
+            "items": {
+              "$ref": "#/components/schemas/FileTransferProgress"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "transfers"
+        ],
+        "type": "object"
+      },
+      "TransfersProgressRequest": {
+        "additionalProperties": false,
+        "description": "`POST /app/v6/transfers` request. An absent `sha` lists every active transfer.",
+        "properties": {
+          "sha": {
+            "description": "64 lowercase hex content SHA-256 of one file. Omit to list every active transfer.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "UnknownFieldsDetail": {
         "additionalProperties": true,
         "description": "A mutation names fields the schema does not have (status 400).",
@@ -4576,6 +4682,92 @@
         "x-lastdb-item-retry": true,
         "x-lastdb-reply": "ReadReply",
         "x-lastdb-request": "ReadRequest"
+      }
+    },
+    "/app/v6/transfers": {
+      "post": {
+        "operationId": "transfersProgress",
+        "parameters": [
+          {
+            "description": "Optional client label reported by GET /api/v2/ops.",
+            "in": "header",
+            "name": "X-LastDB-Client",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-lastdb-header-source": "client_name"
+          },
+          {
+            "description": "The app id. Required on the app socket; a bound capability socket and the owner socket do not need it.",
+            "in": "header",
+            "name": "X-LastDB-App",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-z0-9-]{1,40}$",
+              "type": "string"
+            },
+            "x-lastdb-header-source": "app_id"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransfersProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransfersProgressReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "app": []
+          }
+        ],
+        "summary": "List active attached-file transfers by content SHA-256, with byte and chunk progress.",
+        "x-lastdb-reply": "TransfersProgressReply",
+        "x-lastdb-request": "TransfersProgressRequest"
       }
     },
     "/app/v6/version": {
