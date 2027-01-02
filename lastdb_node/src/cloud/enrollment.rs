@@ -3,7 +3,7 @@ use super::{load_saved_credentials, SavedConnection, SavedCredentials};
 use crate::cloud_backup_client::{build_shared_http_client, https, read_bounded_bytes};
 use crate::profile::endpoints::{self, cloud_api_url_for, Environment};
 use crate::profile::user_hash_from_pubkey;
-use app_identity_crypto::SigningKey;
+use app_identity_crypto::{valid_app_id, SigningKey};
 use fold_db::security::Ed25519KeyPair;
 use hkdf::Hkdf;
 use lastdb_cloud_api::scalar::{AccountId, Id};
@@ -13,12 +13,28 @@ use std::path::Path;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
+const JOIN_ROUTE_HEADER: &str = "X-LastDB-Join-Route";
+const ORIGIN_APP_HEADER: &str = "X-LastDB-Origin-App";
+
 pub struct VerifiedHomeCredentials {
     pub env: Environment,
     pub api_url: &'static str,
     pub api_key: Zeroizing<String>,
     pub(crate) connection: Option<SavedConnection>,
     pub expected_account_id: Option<String>,
+}
+
+impl VerifiedHomeCredentials {
+    /// Register a native device for a home, sending pre-connect app attribution headers when an
+    /// eligible public third-party app was installed before connecting to LastDB Cloud.
+    pub async fn register_home_device(
+        environment: Environment,
+        keypair: &Ed25519KeyPair,
+        device_id: &str,
+        origin_app: Option<&str>,
+    ) -> Result<(String, String), String> {
+        register_device_with_origin(environment, keypair, device_id, origin_app).await
+    }
 }
 
 fn load_home_account_id(home: &Path) -> Result<Option<String>, String> {
@@ -141,11 +157,11 @@ pub fn pin_environment_from_home(home: &Path) {
     tracing::info!(target: "lastdb_node::cloud", %cloud_env, "process environment follows the home cloud environment");
 }
 
-pub async fn register_native_device(
+fn build_register_body(
     environment: Environment,
     keypair: &Ed25519KeyPair,
     device_id: &str,
-) -> Result<(String, String), String> {
+) -> Result<lastdb_cloud_api::auth::CliRegisterRequest, String> {
     let parsed =
         uuid::Uuid::parse_str(device_id).map_err(|_| "invalid native registration device ID")?;
     if parsed.get_version() != Some(uuid::Version::Random) {
@@ -170,14 +186,31 @@ pub async fn register_native_device(
     let signature = fold_db::security::KeyUtils::signature_to_base64(
         &keypair.sign(&lastdb_cloud_api::auth::register_signed_bytes(&message)),
     );
-    let body = lastdb_cloud_api::auth::CliRegisterRequest {
+    Ok(lastdb_cloud_api::auth::CliRegisterRequest {
         public_key,
         device_id: device_id.to_owned(),
         environment: cloud_environment,
         timestamp,
         nonce,
         signature,
-    };
+    })
+}
+
+pub async fn register_native_device(
+    environment: Environment,
+    keypair: &Ed25519KeyPair,
+    device_id: &str,
+) -> Result<(String, String), String> {
+    register_device_with_origin(environment, keypair, device_id, None).await
+}
+
+async fn register_device_with_origin(
+    environment: Environment,
+    keypair: &Ed25519KeyPair,
+    device_id: &str,
+    origin_app: Option<&str>,
+) -> Result<(String, String), String> {
+    let body = build_register_body(environment, keypair, device_id)?;
     let idempotency_key = super::new_idempotency_key();
     let base = cloud_api_url_for(environment);
     if base.is_empty() {
@@ -193,23 +226,32 @@ pub async fn register_native_device(
     .map_err(|_| "Invalid LastDB Cloud API URL for register".to_owned())?;
     let expected = user_hash_from_pubkey(&keypair.public_key_base64())
         .map_err(|_| "Cannot derive native account identity".to_owned())?;
-    let resp = build_shared_http_client()
+    let valid_origin = origin_app.map(str::trim).filter(|id| {
+        valid_app_id(id)
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    });
+    let mut req = build_shared_http_client()
         .map_err(|_| "cannot construct native registration client")?
         .post(url.clone())
         .timeout(Duration::from_secs(30))
         .header(
             lastdb_cloud_api::auth::IDEMPOTENCY_KEY_HEADER,
             idempotency_key,
+        );
+    req = if let Some(app_id) = valid_origin {
+        req.header(JOIN_ROUTE_HEADER, "app")
+            .header(ORIGIN_APP_HEADER, app_id)
+    } else {
+        req.header(JOIN_ROUTE_HEADER, "cli")
+    };
+    let resp = req.json(&body).send().await.map_err(|e| {
+        format!(
+            "native registration request failed: {}",
+            crate::net_error::describe(&e, url.as_str())
         )
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            format!(
-                "native registration request failed: {}",
-                crate::net_error::describe(&e, url.as_str())
-            )
-        })?;
+    })?;
     if resp.status().is_redirection() || resp.url() != &url {
         return Err("native registration redirected".into());
     }

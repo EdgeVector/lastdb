@@ -17,6 +17,15 @@ use zeroize::Zeroizing;
 
 const MAX_JSON_BYTES: u64 = lastdb_cloud_api::auth::MAX_AUTH_JSON_BYTES as u64;
 
+#[path = "plans_view.rs"]
+pub(crate) mod plans_view;
+
+pub(super) struct AuthenticatedAccount {
+    pub(super) parsed: lastdb_cloud_api::auth::PaymentStatusResponse,
+    pub(super) account_id: String,
+    pub(super) additive: plans_view::AdditivePaymentStatus,
+}
+
 pub(super) struct CloudSession {
     pub(super) env: Environment,
     pub(super) api_url: &'static str,
@@ -90,12 +99,10 @@ pub(super) fn run_payment(
             json,
         } => payment_checkout(home, session, origin_app.as_deref(), *no_origin_app, *json),
         CloudPaymentCommand::Portal { json } => {
-            let empty = lastdb_cloud_api::auth::EmptyRequest {};
-            // Only an explicit human portal request may mint a private link.
-            // Keep --json on the existing hosted-URL contract.
-            if !json && super::preference::print_portal_link(session)? {
+            if super::preference::emit_portal_handoff(session, *json)? {
                 return Ok(());
             }
+            let empty = lastdb_cloud_api::auth::EmptyRequest {};
             payment_hosted_url::<PaymentsPortalRoute, _>(
                 session,
                 &HostedUrlSpec {
@@ -111,42 +118,14 @@ pub(super) fn run_payment(
     }
 }
 
-fn resolve_checkout_origin_app(
-    home: &Path,
-    explicit: Option<&str>,
-    no_origin_app: bool,
-) -> Result<Option<String>, String> {
-    if no_origin_app {
-        return Ok(None);
-    }
-    if let Some(raw) = explicit {
-        let id = raw.trim().to_ascii_lowercase();
-        if !crate::app_registry_index::valid_app_id(&id) {
-            return Err(format!(
-                "invalid --origin-app '{raw}': expected lowercase [a-z0-9-]{{1,40}}"
-            ));
-        }
-        let root = crate::app_registry_index::managed::app_root(&id)?;
-        let receipt = crate::app_registry_index::managed::receipt(&root.join("current"))
-            .map_err(|_| format!("origin app '{id}' is not installed on this home"))?;
-        if !crate::origin_app::is_public_registry_receipt(&receipt) {
-            return Err(format!(
-                "origin app '{id}' was installed from a non-public registry source and is not eligible"
-            ));
-        }
-        if crate::origin_app::is_first_party_registry_receipt(&receipt) {
-            return Err(format!(
-                "'{id}' is a first-party app and cannot be set as --origin-app"
-            ));
-        }
-        if !crate::origin_app::is_eligible_origin_receipt(&receipt) {
-            return Err(format!(
-                "origin app '{id}' does not carry an eligible public GitHub source"
-            ));
-        }
-        return Ok(Some(id));
-    }
-    Ok(crate::origin_app::load_recorded(home))
+#[derive(serde::Serialize)]
+struct CheckoutRequestPayload<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin_app: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<lastdb_cloud_api::auth::UsageLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confirm_additional_plan: Option<bool>,
 }
 
 fn payment_checkout(
@@ -156,15 +135,20 @@ fn payment_checkout(
     no_origin_app: bool,
     json: bool,
 ) -> Result<(), String> {
-    let origin_app = resolve_checkout_origin_app(home, explicit_origin, no_origin_app)?;
+    let origin_app =
+        super::preference::resolve_checkout_origin_app(home, explicit_origin, no_origin_app)?;
+    let current = authenticated_account(session)?;
+    let confirm_additional_plan =
+        super::preference::prepare_checkout_confirmation(&current.parsed, &current.additive)?;
     if let Some(id) = origin_app.as_deref() {
         if !json {
             eprintln!("Origin app: {id} ($1/month LastDB Cloud share for 24 paid months)");
         }
     }
-    let payload = lastdb_cloud_api::auth::PaymentCheckoutRequest {
-        origin_app: origin_app.clone(),
+    let payload = CheckoutRequestPayload {
+        origin_app: origin_app.as_deref(),
         usage: lastdb_node::usage::checkout_link(home),
+        confirm_additional_plan,
     };
     payment_hosted_url::<PaymentsCheckoutRoute, _>(
         session,
@@ -185,12 +169,11 @@ fn payment_status(
     session: &CloudSession,
     json: bool,
 ) -> Result<(), String> {
-    let (parsed, account_id) = authenticated_account(session)?;
+    let account = authenticated_account(session)?;
     super::preference::report(
         home,
         data_dir_explicit,
-        &parsed,
-        account_id,
+        &account,
         session.env.as_str(),
         json,
     );
@@ -199,7 +182,7 @@ fn payment_status(
 
 pub(super) fn authenticated_account(
     session: &CloudSession,
-) -> Result<(lastdb_cloud_api::auth::PaymentStatusResponse, String), String> {
+) -> Result<AuthenticatedAccount, String> {
     let (status, body) = crate::block_on(
         "payment status",
         exchange(
@@ -221,7 +204,12 @@ pub(super) fn authenticated_account(
     {
         return Err("payment status returned a different account than this home's identity".into());
     }
-    Ok((parsed, account_id))
+    let additive = plans_view::AdditivePaymentStatus::from_status_bytes(&body);
+    Ok(AuthenticatedAccount {
+        parsed,
+        account_id,
+        additive,
+    })
 }
 
 fn payment_hosted_url<
