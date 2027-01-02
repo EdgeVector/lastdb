@@ -22,18 +22,24 @@ const BODY: &str = concat!(
 const TURNS: u32 = 40;
 
 fn main() -> ExitCode {
-    match std::thread::Builder::new()
+    let started = std::thread::Builder::new()
         .name("browser-create-proof".into())
         .stack_size(64 * 1024 * 1024)
-        .spawn(prove)
-        .map(|handle| handle.join())
-    {
-        Ok(Ok(Ok(()))) => ExitCode::SUCCESS,
-        Ok(Ok(Err(error))) => {
+        .spawn(prove);
+    let result = match started {
+        Ok(handle) => handle.join(),
+        Err(error) => {
+            eprintln!("browser_create_proof: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match result {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(error)) => {
             eprintln!("browser_create_proof: {error}");
             ExitCode::from(1)
         }
-        _ => {
+        Err(_) => {
             eprintln!("browser_create_proof: the proof thread stopped");
             ExitCode::from(1)
         }
