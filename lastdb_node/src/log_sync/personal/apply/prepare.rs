@@ -27,12 +27,14 @@ pub(in crate::log_sync::personal) fn failed(what: &str, error: &SchemaError) -> 
 }
 
 /// Maximum amount by which a remote non-owner member's entry may pull an owner's
-/// local author clock ahead of wall clock time (5 minutes).
+/// local author clock ahead of wall clock time (5 minutes; enforced locally during replay
+/// because LastDB Cloud relays opaque entries without inspecting entry timestamps).
 const MAX_MEMBER_CLOCK_SKEW_MS: u64 = relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS;
 
 /// Maximum amount by which any remote entry (including an owner entry) may pull a
 /// non-owner member's local author clock ahead of wall clock time (3.5 minutes — 30 seconds
-/// below the 4-minute client pre-spool guard and 90 seconds below the relay's 5-minute ceiling).
+/// below the 4-minute member pre-spool guard and 90 seconds below the owner node's 5-minute
+/// [`MAX_MEMBER_CLOCK_SKEW_MS`] replay clamp).
 const MAX_LOCAL_MEMBER_REPLAY_SKEW_MS: u64 =
     crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS - 30_000;
 
@@ -48,11 +50,12 @@ pub(in crate::log_sync::personal) fn clamp_member_order(order_ms: u64) -> u64 {
 }
 
 /// Ordering timestamp passed to `observe_replay_time`:
-/// - On a non-owner member node, every remote entry (including owner entries) is clamped below
-///   the member pre-spool skew ceiling so an owner with a fast clock cannot wedge the member's
-///   spool against the relay's 5-minute `entries.time` guard.
+/// - On a non-owner member node, every remote entry (including owner entries) is clamped 30
+///   seconds below [`crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS`] so an owner with
+///   a fast clock cannot pull the member's signing clock past its 4-minute pre-spool future-skew
+///   guard (which keeps member entries within the owner node's 5-minute replay clock-skew clamp).
 /// - On an owner node, owner entries are trusted as-is while non-owner member entries are clamped
-///   to wall clock + 5 minutes.
+///   to wall clock + 5 minutes ([`clamp_member_order`]).
 pub(super) fn observed_order(ctx: &Ctx<'_>, signer: mutation_log::NodeKey, order_ms: u64) -> u64 {
     if !ctx.may(mutation_log::Operation::DepositSegment) {
         order_ms.min(local_member_replay_ceiling())
