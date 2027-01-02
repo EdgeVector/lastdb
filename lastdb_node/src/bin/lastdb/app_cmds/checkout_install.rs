@@ -68,7 +68,7 @@ fn build_resolution(
         build,
         app_api_version: api_version,
         ..
-    } = registry::running_node(home);
+    } = registry::running_node(home)?;
     let (source, sha, tree_sha256) = local_checkout::checkout_identity(canonical)?;
     let entry = registry::ListEntry {
         app_id: app_id.to_owned(),

@@ -124,7 +124,8 @@ fn load_catalog(
         build,
         source: node_src,
         app_api_version: api,
-    } = registry::running_node(home);
+        ..
+    } = registry::running_node(home)?;
     // A node reads registry lists for its own app API version only.
     let range = (api, api);
     let loaded = if fresh {
@@ -255,7 +256,7 @@ fn missing_app_error(
 }
 
 pub(super) fn app_command(data_dir: Option<PathBuf>, action: AppCommand) -> Result<(), String> {
-    let home = lastdb_node::host::resolve_home(data_dir)?;
+    let (home, _) = crate::resolve_client_home_and_socket(data_dir)?;
     match action {
         AppCommand::Run { .. } | AppCommand::Prepare { .. } => {
             unreachable!("app launch commands are dispatched before registry commands")

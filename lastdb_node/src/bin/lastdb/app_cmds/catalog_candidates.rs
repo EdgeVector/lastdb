@@ -187,6 +187,7 @@ impl<'a> Scope<'a> {
         if source.trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
             return Err("managed installs require the pinned registry key".into());
         }
+        let _ = registry::running_node(home)?;
         Ok(Self {
             home,
             source,

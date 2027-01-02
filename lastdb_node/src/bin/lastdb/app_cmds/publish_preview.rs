@@ -16,7 +16,10 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewS
             "--env must be dev or prod".into(),
         ));
     }
-    let node_checked = registry::running_node(home).source == "socket";
+    let node_checked = registry::running_node(home)
+        .map_err(|error| (PreviewStage::Declaration, error))?
+        .source
+        == "socket";
     let listing = build_publish_payload(node_checked.then_some(home), args, args.env.as_deref())
         .map_err(|error| (PreviewStage::Declaration, error))?;
     let manifest = args

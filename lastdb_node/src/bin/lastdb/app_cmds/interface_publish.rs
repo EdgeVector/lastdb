@@ -286,10 +286,10 @@ fn resolve_publish_versions(
     let registry::RunningNode {
         build,
         app_api_version: api_version,
+        socket,
         ..
-    } = registry::running_node(home);
-    let sock = lastdb_node::lastdb_uds::socket_path(home);
-    for note in held_schema_notes(&sock, app_id, listed)? {
+    } = registry::running_node(home)?;
+    for note in held_schema_notes(&socket, app_id, listed)? {
         eprintln!("{note}");
     }
     Ok((build, api_version))
