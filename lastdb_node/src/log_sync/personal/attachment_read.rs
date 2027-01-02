@@ -266,7 +266,7 @@ async fn fetch_referenced(
     watch.end(fetched.is_ok());
     fetched
         .map(|value| value.map(|(row, bytes)| (row, bytes, None)))
-        .map_err(|error| map_fetch_error(host, database, db, error))
+        .map_err(|error| map_fetch_error(host, database, db, &error))
 }
 
 async fn fetch_chunked_manifest(
@@ -310,20 +310,20 @@ async fn fetch_chunked_manifest(
         }
         Err(error) => {
             watch.end(false);
-            Err(map_fetch_error(host, database, db, error))
+            Err(map_fetch_error(host, database, db, &error))
         }
     }
 }
 
-fn map_fetch_error(host: &Host, database: &Database, db: &str, error: String) -> String {
+fn map_fetch_error(host: &Host, database: &Database, db: &str, error: &str) -> String {
     super::note_billing_error(
         host,
         db,
         matches!(database.keys, KeySource::SeedAndId),
-        &error,
+        error,
     );
-    if crate::host::cloud_sync::is_payment_refusal(&error) || super::is_retired(&error) {
-        super::normalize_error(&error)
+    if crate::host::cloud_sync::is_payment_refusal(error) || super::is_retired(error) {
+        super::normalize_error(error)
     } else {
         UNAVAILABLE.to_owned()
     }
