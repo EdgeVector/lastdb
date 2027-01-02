@@ -4,6 +4,7 @@
 //! not sleep.
 
 mod device;
+mod direct;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -113,8 +114,9 @@ fn prove() -> Result<(), String> {
     }
     drop(reader);
     drop(writer);
+    direct::create_and_restore(&homes.root, &homes.relay)?;
     let _ = std::fs::remove_dir_all(&homes.root);
-    println!("social_proof: restored family and friends; device ids differ");
+    println!("social_proof: restored family and friends; device ids differ; Direct Sync open created and restored a database");
     Ok(())
 }
 

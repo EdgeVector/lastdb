@@ -136,8 +136,17 @@ fn open_at(
     if home.as_os_str().is_empty() {
         return Err("data_dir is empty".into());
     }
-    let read_origin = select(read_origin)?;
     let relay_url = normalize_relay_url(relay_url)?;
+    // A relay on this machine is the admission address and the object store. Register it
+    // before the environment check so sync can run without cloud credentials, the same way
+    // [`super::Node::open_with_relay`] does for a loopback URL.
+    if let Some(url) = relay_url
+        .as_deref()
+        .filter(|url| crate::cloud::is_loopback_http_url(url))
+    {
+        crate::cloud::open_with_local_relay(url)?;
+    }
+    let read_origin = select(read_origin)?;
     let lock = lock_home(home)?;
     let bytes = seed.map(|seed| &**seed);
     auto::enable(home, bytes)?;

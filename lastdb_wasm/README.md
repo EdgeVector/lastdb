@@ -17,6 +17,21 @@ functions of module `lastdb_host`: `http_open`, `http_head`, `http_read`, `http_
 
 The page must also hold a Web Lock for as long as a node is open on a home.
 
+## Open and restore
+
+- `{"op": "open", "dir", "relay"?}` opens a home. Fresh homes already use Direct Sync. Pass the
+  LastDB Cloud API origin, or a loopback relay. `create_database` then registers through
+  `cloud-log/create` on sync.
+- `{"op": "open_direct", "dir", "read_origin", "relay"?}` is the same with an explicit Direct Sync
+  read origin, matching `lastdb_ffi::Node::open_direct_r2` / the Swift `directR2ReadOrigin`.
+- `{"op": "restore", "phrase", "dir", "relay", "databases"?}` and
+  `{"op": "restore_direct", "phrase", "dir", "read_origin"}` restore a home. Use `restore_direct`
+  when the page supplies the read origin itself.
+
+CI covers create-and-restore on the existing `open` path with `social_proof` and `share_proof`,
+and on `open_direct` / `restore_direct` with the Direct Sync leg of `social_proof`
+(`.github/workflows/log-sync-proofs.yml`, job `embedded_node`).
+
 ## Sync
 
 Nothing syncs until the page asks.
