@@ -1,7 +1,7 @@
 //! Local preflight for a registry submission.
 
 use super::{
-    interface_publish::build_publish_payload, print_pretty_json,
+    interface_publish::preview_publish_payload, print_pretty_json,
     publish_tarball::create_source_tarball, registry, PublishArgs,
 };
 use lastdb_api::cli::app_outputs::{PreviewFailed, PreviewStage, PreviewTarball};
@@ -16,9 +16,8 @@ fn validate(home: &Path, args: &PublishArgs) -> Result<PreviewSummary, (PreviewS
             "--env must be dev or prod".into(),
         ));
     }
-    let node_checked = registry::running_node(home).source == "socket";
-    let listing = build_publish_payload(node_checked.then_some(home), args, args.env.as_deref())
-        .map_err(|error| (PreviewStage::Declaration, error))?;
+    let (listing, node_checked) =
+        preview_publish_payload(home, args).map_err(|error| (PreviewStage::Declaration, error))?;
     let manifest = args
         .manifest
         .canonicalize()

@@ -229,7 +229,7 @@ pub(super) fn restore_previous(root: &Path, home: &Path) -> Result<InstallReceip
             "previous source is held after rollback; wait for a newer release, or retry it with `lastdb app install <app> --accept-install`".into(),
         );
     }
-    if prior.listing.api_version != super::running_node(home).app_api_version {
+    if prior.listing.api_version != super::running_node(home)?.app_api_version {
         return Err(
             "previous app does not match the running node app API; install the app again from the registry"
                 .into(),

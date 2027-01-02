@@ -5,7 +5,7 @@ use std::path::Path;
 
 use lastdb_node::profile::endpoints::Environment;
 
-use super::{load_catalog, Catalog, CatalogSource, Scope};
+use super::{load_catalog_for, Catalog, CatalogSource, Scope};
 use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resolution};
 
 #[path = "catalog_compat.rs"]
@@ -265,8 +265,8 @@ pub(super) fn retain_installed(
             "the installed dependency source belongs to another environment",
         ));
     }
-    let Ok(mut catalog) = load_catalog(
-        scope.home,
+    let Ok(mut catalog) = load_catalog_for(
+        &scope.node,
         Some(receipt.channel.name()),
         Some(&receipt.index),
         scope.env,

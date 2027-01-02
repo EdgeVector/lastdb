@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 /// How the message of a 2xx reply that is not the route's reply type reads.
 const NOT_THE_CONTRACT: &str = "does not match the contract";
+/// Refusal returned by `calling_app::serve` when a path is not a current app route.
+pub(super) const APP_SOCKET_ONLY_APP_API: &str = "the app socket serves only the app API";
 
 /// One Unix socket of a node, with the deadline, extra headers and path parameters of the
 /// calls made through it.
@@ -134,13 +136,15 @@ impl Client {
             return self.send_to::<R>(original, &self.legacy_path::<R>(old), query, body);
         }
         match self.send_to::<R>(original, &path, query, body) {
-            // A daemon of another build that predates versioned route paths answers the
-            // current path with 404. The home copy and the upgrade steps talk to such
-            // daemons; they send the alias form once more. Nothing ran for the first request.
+            // A daemon of another build that predates versioned route paths (or serves another
+            // app API version) answers the current path with 404. Cross-build callers send the
+            // alias form once more. Nothing ran for the first request.
             Err(error)
                 if self.any_build
                     && error.code == ErrorCode::NotFound
-                    && error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE =>
+                    && (error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE
+                        || (R::INFO.surface == lastdb_api::route::Surface::App
+                            && error.message == APP_SOCKET_ONLY_APP_API)) =>
             {
                 match lastdb_api::route::alias_form(&path) {
                     Some(old) => self.send_to::<R>(original, &old, query, body),
@@ -190,16 +194,13 @@ impl Client {
             {
                 envelope.error
             }
-            // A daemon of an older build answers an unknown route in its own envelope, which
-            // may lack members this build requires; the message alone says the route is unknown.
-            Ok(_) | Err(_) if status == 404 && older_unknown_route(payload) => Error::new(
-                ErrorCode::NotFound,
-                lastdb_node::lastdb_uds::UNKNOWN_ROUTE,
-            ),
-            Ok(_) | Err(_) => Error::new(
-                ErrorCode::Internal,
-                format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
-            ),
+            // A daemon of an older build answers in its own envelope, which may lack `kind`.
+            Ok(_) | Err(_) => build_check::older_refusal(status, payload).unwrap_or_else(|| {
+                Error::new(
+                    ErrorCode::Internal,
+                    format!("the {} reply {NOT_THE_CONTRACT} at HTTP {status}", R::PATH),
+                )
+            }),
         })
     }
 
@@ -331,7 +332,8 @@ mod mcp;
 #[path = "uds_client/probe.rs"]
 mod probe;
 pub(crate) use probe::{
-    probe_health, require_reachable, resolve_client_home_and_socket, running_node, RunningNode,
+    is_app_socket_refusal, probe_health, require_reachable, resolve_client_home_and_socket,
+    running_node, RunningNode,
 };
 
 type RawErr = (&'static str, std::io::Error, Duration);
@@ -408,21 +410,4 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
-}
-
-/// The 404 refusal of a daemon of another build, read only for its message.
-#[derive(serde::Deserialize)]
-struct OlderRefusal {
-    error: OlderRefusalError,
-}
-
-#[derive(serde::Deserialize)]
-struct OlderRefusalError {
-    message: String,
-}
-
-/// True when `payload` is an older daemon's refusal of an unknown route.
-fn older_unknown_route(payload: &[u8]) -> bool {
-    serde_json::from_slice::<OlderRefusal>(payload)
-        .is_ok_and(|refusal| refusal.error.message == lastdb_node::lastdb_uds::UNKNOWN_ROUTE)
 }

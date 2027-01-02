@@ -117,14 +117,22 @@ fn load_catalog(
     trust_key: Option<&str>,
     fresh: bool,
 ) -> Result<Catalog, String> {
+    let node = registry::running_node(home)?;
+    load_catalog_for(&node, ch, index, env_override, trust_key, fresh)
+}
+
+fn load_catalog_for(
+    node: &registry::RunningNode,
+    ch: Option<&str>,
+    index: Option<&str>,
+    env_override: Option<Environment>,
+    trust_key: Option<&str>,
+    fresh: bool,
+) -> Result<Catalog, String> {
     let ch = ch.unwrap_or(registry::DEFAULT_CHANNEL);
     let loc = registry::IndexLocation::resolve(index, env_override)?;
     let (vk, trust) = registry::resolve_list_trust_key(trust_key, &loc, env_override)?;
-    let registry::RunningNode {
-        build,
-        source: node_src,
-        app_api_version: api,
-    } = registry::running_node(home);
+    let api = node.app_api_version;
     // A node reads registry lists for its own app API version only.
     let range = (api, api);
     let loaded = if fresh {
@@ -164,7 +172,7 @@ fn load_catalog(
         skipped: loaded.skipped,
         location: loc,
         trust,
-        node: (build, node_src),
+        node: (node.build.clone(), node.source),
         range,
     })
 }

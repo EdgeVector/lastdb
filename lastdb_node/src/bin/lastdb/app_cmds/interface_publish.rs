@@ -11,14 +11,13 @@ use lastdb_api::local::AppManifest;
 use lastdb_cloud_api::registry::AppReleaseStatement;
 use lastdb_node::exec::normalize_app_manifest_schema;
 use std::process::Command;
-use std::time::Duration;
 
 /// One schema of the manifest, with the ids the node computes when it stores it.
 pub(super) struct ListedSchema {
     pub(super) name: String,
-    descriptive_name: Option<String>,
-    identity: Option<String>,
-    definition_id: String,
+    pub(super) descriptive_name: Option<String>,
+    pub(super) identity: Option<String>,
+    pub(super) definition_id: String,
 }
 
 pub(super) fn listed_schemas(manifest: &AppManifest) -> Result<Vec<ListedSchema>, String> {
@@ -49,72 +48,12 @@ pub(super) fn listed_schemas(manifest: &AppManifest) -> Result<Vec<ListedSchema>
         .collect()
 }
 
-/// Compare the manifest with what the running node holds for the app. The
-/// manifest decides the listing, so a held schema whose identity differs is a
-/// note: installing the new version updates it. A held schema that the
-/// manifest does not list in any form is an error.
-fn held_schema_notes(
-    socket: &Path,
-    app_id: &str,
-    listed: &[ListedSchema],
-) -> Result<Vec<String>, String> {
-    let held = crate::uds_client::Client::at(socket)
-        .timeout(Duration::from_secs(30))
-        .call::<lastdb_api::route::ListSchemasRoute>(&lastdb_api::ListSchemasQuery::default())
-        .map(|reply| {
-            reply
-                .schemas
-                .into_iter()
-                .filter(|r| r.owner_app_id.as_deref() == Some(app_id))
-                .map(|r| (r.name, r.descriptive_name, r.identity_hash))
-                .collect::<Vec<_>>()
-        })
-        .map_err(|e| crate::uds_client::describe(&e))
-        .map_err(|e| {
-            format!(
-                "publish reads the running node at {} to compare it with the manifest of app '{app_id}': {e}",
-                socket.display()
-            )
-        })?;
-    let (mut notes, mut unlisted) = (Vec::new(), Vec::new());
-    for (h_name, h_desc, h_id) in &held {
-        let hid = h_id.as_deref();
-        let rel: Vec<_> = listed
-            .iter()
-            .filter(|l| {
-                l.name == *h_name
-                    || (hid.is_some() && l.identity.as_deref() == hid)
-                    || (h_desc.is_some() && l.descriptive_name == *h_desc)
-            })
-            .collect();
-        if rel
-            .iter()
-            .any(|l| hid.is_some() && l.identity.as_deref() == hid)
-        {
-            continue;
-        }
-        match rel.first() {
-            Some(l) => notes.push(format!(
-                "{}: the node holds an older definition; installing this version will update it",
-                l.name
-            )),
-            None => unlisted.push(format!(
-                "{h_name} (identity {}) is not listed",
-                hid.unwrap_or("none")
-            )),
-        }
-    }
-    unlisted.is_empty().then_some(notes).ok_or_else(|| {
-        format!(
-            "the manifest must list every schema app '{app_id}' declares, exactly as declared; the running node holds: {}",
-            unlisted.join("; ")
-        )
-    })
-}
-
 #[path = "publish_access.rs"]
 mod publish_access;
 pub(super) use publish_access::declared_access;
+#[path = "publish_held_schemas.rs"]
+mod publish_held_schemas;
+use publish_held_schemas::held_schema_notes;
 
 pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
@@ -188,6 +127,36 @@ fn read_origin(root: &Path) -> Result<(String, String), String> {
     Ok((source, sha))
 }
 
+enum PublishTarget<'a> {
+    Compiled,
+    RequireOwner(&'a Path),
+    Preview {
+        home: &'a Path,
+        node: registry::RunningNode,
+        checked: &'a mut bool,
+    },
+}
+
+pub(super) fn preview_publish_payload(
+    home: &Path,
+    input: &PublishArgs,
+) -> Result<(AppReleaseStatement, bool), String> {
+    let node = registry::running_node(home)?;
+    let mut checked = false;
+    let target = if node.source == "socket" {
+        PublishTarget::Preview {
+            home,
+            node,
+            checked: &mut checked,
+        }
+    } else {
+        PublishTarget::Compiled
+    };
+    let payload =
+        build_publish_payload_with(target, input, input.env.as_deref(), &mut Steps::default())?;
+    Ok((payload, checked))
+}
+
 pub(super) fn build_publish_payload(
     home: Option<&Path>,
     input: &PublishArgs,
@@ -200,6 +169,19 @@ pub(super) fn build_publish_payload(
 /// `lastdb app publish --check` can report it. A real publish ignores the record.
 pub(super) fn build_publish_payload_steps(
     home: Option<&Path>,
+    input: &PublishArgs,
+    env_hint: Option<&str>,
+    steps: &mut Steps,
+) -> Result<AppReleaseStatement, String> {
+    let target = match home {
+        Some(home) => PublishTarget::RequireOwner(home),
+        None => PublishTarget::Compiled,
+    };
+    build_publish_payload_with(target, input, env_hint, steps)
+}
+
+fn build_publish_payload_with(
+    target: PublishTarget<'_>,
     input: &PublishArgs,
     env_hint: Option<&str>,
     steps: &mut Steps,
@@ -218,11 +200,12 @@ pub(super) fn build_publish_payload_steps(
     let (source, sha) = steps.step("source_and_sha", read_origin(&root), |(source, sha)| {
         format!("source {source}, sha {sha}")
     })?;
+    let from_node = !matches!(target, PublishTarget::Compiled);
     let (build, api_version) = steps.step(
         "node_versions",
-        resolve_publish_versions(home, &m.app_id, &listed),
+        resolve_publish_versions(target, &m.app_id, &listed),
         |(build, api_version)| {
-            let from = if home.is_some() {
+            let from = if from_node {
                 "running node"
             } else {
                 "this lastdb build"
@@ -273,26 +256,33 @@ pub(super) fn build_publish_payload_steps(
 }
 
 fn resolve_publish_versions(
-    home: Option<&Path>,
+    target: PublishTarget<'_>,
     app_id: &str,
     listed: &[ListedSchema],
 ) -> Result<(String, u32), String> {
-    let Some(home) = home else {
-        return Ok((
-            lastdb_node::version::build_version().to_owned(),
-            lastdb_api::APP_API_VERSION,
-        ));
+    let (home, node, checked) = match target {
+        PublishTarget::Compiled => {
+            return Ok((
+                lastdb_node::version::build_version().to_owned(),
+                lastdb_api::APP_API_VERSION,
+            ));
+        }
+        PublishTarget::RequireOwner(home) => (home, registry::running_node(home)?, None),
+        PublishTarget::Preview {
+            home,
+            node,
+            checked,
+        } => (home, node, Some(checked)),
     };
-    let registry::RunningNode {
-        build,
-        app_api_version: api_version,
-        ..
-    } = registry::running_node(home);
-    let sock = lastdb_node::lastdb_uds::socket_path(home);
-    for note in held_schema_notes(&sock, app_id, listed)? {
-        eprintln!("{note}");
+    if let Some(notes) = held_schema_notes(home, &node, app_id, listed, checked.is_none())? {
+        if let Some(checked) = checked {
+            *checked = true;
+        }
+        for note in notes {
+            eprintln!("{note}");
+        }
     }
-    Ok((build, api_version))
+    Ok((node.build, node.app_api_version))
 }
 
 pub(super) fn publish_interface(home: &Path, input: &PublishArgs) -> Result<(), String> {

@@ -49,6 +49,11 @@ pub(crate) struct SandboxSpec<'a> {
     pub(crate) step_log: Option<&'a Path>,
 }
 
+/// True when `a` and `b` resolve to the same canonical path.
+pub(crate) fn same_canonical_path(a: &Path, b: &Path) -> bool {
+    canonical_path(a) == canonical_path(b)
+}
+
 /// True when `socket` resolves outside `home` (and outside `~/.lastdb` for every resolved user home).
 pub(crate) fn is_external_socket(home: &Path, socket: &Path) -> bool {
     let home = canonical_path(home);

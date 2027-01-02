@@ -5,8 +5,8 @@ use std::path::Path;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{
-    incompatible_app_error, load_catalog, missing_app_error, parse_catalog_env, print_pretty_json,
-    saved_private_locators, Catalog, CatalogSource,
+    incompatible_app_error, load_catalog, load_catalog_for, missing_app_error, parse_catalog_env,
+    print_pretty_json, saved_private_locators, Catalog, CatalogSource,
 };
 use crate::app_registry_index as registry;
 
@@ -17,17 +17,25 @@ fn find_catalog_for_app(
     env_override: Option<Environment>,
 ) -> Result<Catalog, String> {
     let explicit = registry::IndexLocation::has_explicit_source(src.index.as_deref());
-    let primary = load_catalog(
-        home,
+    if explicit {
+        return load_catalog(
+            home,
+            src.channel.as_deref(),
+            src.index.as_deref(),
+            env_override,
+            src.trust_key.as_deref(),
+            false,
+        );
+    }
+    let node = registry::running_node(home)?;
+    let primary = load_catalog_for(
+        &node,
         src.channel.as_deref(),
         src.index.as_deref(),
         env_override,
         src.trust_key.as_deref(),
         false,
     );
-    if explicit {
-        return primary;
-    }
     let mut range_hint = None;
     let mut incompatible_found = false;
     match primary {
@@ -42,8 +50,8 @@ fn find_catalog_for_app(
         Err(e) => return Err(e),
     }
     for loc in saved_private_locators(home, env_override)? {
-        match load_catalog(
-            home,
+        match load_catalog_for(
+            &node,
             src.channel.as_deref(),
             Some(&loc),
             env_override,
@@ -62,12 +70,7 @@ fn find_catalog_for_app(
     if incompatible_found {
         return Err(incompatible_app_error(app_id));
     }
-    let range = if let Some(r) = range_hint {
-        r
-    } else {
-        let api = registry::running_node(home).app_api_version;
-        (api, api)
-    };
+    let range = range_hint.unwrap_or((node.app_api_version, node.app_api_version));
     let channel = src.channel.as_deref().unwrap_or(registry::DEFAULT_CHANNEL);
     Err(missing_app_error(app_id, channel, range, false))
 }
