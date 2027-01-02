@@ -240,6 +240,8 @@ async fn append_proposal(
     if at_least >= draft.grant_until_ms {
         return Err(ContributionError::Forbidden);
     }
+    // Keep signed proposals within the 4-minute member pre-spool skew ceiling, 60 seconds
+    // below the owner node's 5-minute MAX_MEMBER_FUTURE_SKEW_MS replay clock-skew clamp.
     let max_order = || {
         fold_db::clock::unix_millis()
             .saturating_add(crate::database_author::MAX_MEMBER_CLIENT_FUTURE_SKEW_MS)
@@ -248,7 +250,7 @@ async fn append_proposal(
         tracing::warn!(
             target: "lastdbd::log_sync",
             at_least,
-            "refusing proposal whose order floor exceeds the relay future skew ceiling"
+            "refusing proposal whose order floor exceeds the member future skew ceiling"
         );
         return Err(ContributionError::Unavailable);
     }
@@ -260,8 +262,7 @@ async fn append_proposal(
         }
         if order > max_order() {
             return Err(
-                "the proposal's order value is too far ahead of local wall clock time for the relay"
-                    .to_owned(),
+                "the proposal's order value is too far ahead of local wall clock time".to_owned(),
             );
         }
         draft.sign(identity, previous, order)

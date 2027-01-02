@@ -29,9 +29,10 @@ impl MemberWrite {
     }
 }
 
-/// Maximum future skew a member's direct write may carry above local wall clock time before
-/// committing to the immutable spool (4 minutes — 60 seconds below the relay's 5-minute
-/// [`relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS`] ceiling).
+/// Maximum future skew a member's direct write or proposal may carry above local wall clock
+/// time before committing to the immutable spool (4 minutes — 60 seconds below the owner
+/// node's 5-minute [`relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS`] replay clock-skew clamp;
+/// LastDB Cloud relays opaque entries without inspecting entry timestamps).
 pub(crate) const MAX_MEMBER_CLIENT_FUTURE_SKEW_MS: u64 =
     relay_protocol::MAX_MEMBER_FUTURE_SKEW_MS - 60_000;
 
@@ -70,8 +71,7 @@ impl DatabaseAuthor {
             fold_db::clock::unix_millis().saturating_add(MAX_MEMBER_CLIENT_FUTURE_SKEW_MS);
         if order > max_order {
             return Err(
-                "the member's write order is too far ahead of local wall clock time for the relay"
-                    .into(),
+                "the member's write order is too far ahead of local wall clock time".into(),
             );
         }
         author.cite(grant.hash, grant.time);
