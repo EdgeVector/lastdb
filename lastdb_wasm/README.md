@@ -28,8 +28,9 @@ The page must also hold a Web Lock for as long as a node is open on a home.
   `{"op": "restore_direct", "phrase", "dir", "read_origin"}` restore a home. Use `restore_direct`
   when the page supplies the read origin itself.
 
-CI covers create-and-restore on both open paths with `browser_create_proof` (see
-`.github/workflows/log-sync-proofs.yml`).
+CI covers create-and-restore on the existing `open` path with `social_proof` and `share_proof`,
+and on `open_direct` / `restore_direct` with the Direct Sync leg of `social_proof`
+(`.github/workflows/log-sync-proofs.yml`, job `embedded_node`).
 
 ## Sync
 

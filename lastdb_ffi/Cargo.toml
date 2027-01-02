@@ -54,13 +54,6 @@ test = false
 required-features = ["embedded", "proofs"]
 
 [[bin]]
-name = "browser_create_proof"
-path = "src/bin/browser_create_proof.rs"
-bench = false
-test = false
-required-features = ["embedded", "proofs"]
-
-[[bin]]
 name = "pairing_ffi_proof"
 path = "src/bin/pairing_ffi_proof.rs"
 bench = false
