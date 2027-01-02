@@ -1,19 +1,11 @@
-//! What a relay may delete: the rules of `log.trim` and `blob.drop`
+//! Protocol refusal helpers, hex-64 id validation, and `blob.drop` form/fence rules
 //! (`docs/designs/relay-protocol.md`). No I/O.
-//!
-//! The reference relay and the LastDB Cloud relay (through its `fold/` submodule) both ask these
-//! functions, so the two relays cannot answer a cleanup call by different rules. A relay reads its
-//! own store (files, or rows) and passes what it read; what to delete, what to keep and what to
-//! refuse is decided here. How a relay stores a floor, batches its deletes and releases bytes is
-//! its own.
 
 use std::collections::BTreeSet;
 
-use mutation_log::{label, SignedEntry};
-
 use crate::{
-    BlobDropRequest, ErrorAnswer, ErrorCode, StoredItem, StreamPosition, MAX_DROP_DIGESTS,
-    MAX_DROP_HEADS, MINIMUM_PROTOCOL_VERSION,
+    BlobDropRequest, ErrorAnswer, ErrorCode, StreamPosition, MAX_DROP_DIGESTS, MAX_DROP_HEADS,
+    MINIMUM_PROTOCOL_VERSION,
 };
 
 /// A refusal by a protocol rule: the code and the field of the error answer.
@@ -29,13 +21,6 @@ impl Refusal {
     pub(crate) const fn invalid(field: &'static str) -> Self {
         Self {
             code: ErrorCode::InvalidRequest,
-            field,
-        }
-    }
-
-    pub(crate) const fn batch_too_large(field: &'static str) -> Self {
-        Self {
-            code: ErrorCode::BatchTooLarge,
             field,
         }
     }
@@ -78,154 +63,6 @@ pub fn is_hex64(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// One stored item of a device stream, as the trim rules see it.
-#[derive(Clone, Copy, Debug)]
-pub enum TrimItem<'a> {
-    /// A log segment: a run of sealed entries of a device stream, held in one blob.
-    Segment,
-    /// An inline signed entry.
-    Entry(&'a SignedEntry),
-}
-
-impl<'a> TrimItem<'a> {
-    /// The item of a stored row.
-    #[must_use]
-    pub fn of(stored: &'a StoredItem) -> Self {
-        match stored {
-            StoredItem::Segment(_) => Self::Segment,
-            StoredItem::Entry(entry) => Self::Entry(entry),
-        }
-    }
-
-    /// Whether the item is the creation of a database.
-    #[must_use]
-    pub const fn is_creation(self) -> bool {
-        matches!(self, Self::Entry(SignedEntry::Creation { .. }))
-    }
-}
-
-/// May a trim drop this stored item?
-///
-/// On a device stream that a snapshot covers (`snapshot_stream` false): a data entry or a
-/// proposal (both are sealed), a segment, the owner's grant and heads entries, which the
-/// snapshot carries as signed-log rows, and an entry of a kind this build does not know. On the
-/// snapshot stream: only snapshot entries, whether the relay reads them or not (below). Never
-/// the creation. A relay refuses the call for an item this function does not permit (403
-/// `forbidden`, field `namespace`).
-///
-/// An entry of a kind the relay does not know goes by the same rule as the entries it knows:
-/// only the owner trims, only with a snapshot entry the relay accepts, and only up to the
-/// position of the stream that the snapshot names. So it is dropped only by a trim whose
-/// position is at or after it. The relay cannot check more of it, and does not try.
-///
-/// On the snapshot stream that rule covers a snapshot entry the relay cannot read: a frame
-/// labelled `log.snapshot` whose `needs` is above the relay's build. The label is in the clear
-/// header, and a trim of the snapshot stream drops only the entries before the snapshot entry it
-/// names, which the relay accepts. So such an entry goes only when a later snapshot the relay
-/// reads supersedes it. A frame of any other label on the snapshot stream still stays.
-#[must_use]
-pub fn trim_permits(snapshot_stream: bool, item: TrimItem<'_>) -> bool {
-    let TrimItem::Entry(entry) = item else {
-        // A segment holds sealed entries of a device stream.
-        return !snapshot_stream;
-    };
-    if snapshot_stream {
-        return match entry {
-            SignedEntry::Snapshot { .. } => true,
-            SignedEntry::NotUnderstood { label: name, .. } => name.as_str() == label::LOG_SNAPSHOT,
-            _ => false,
-        };
-    }
-    matches!(
-        entry,
-        SignedEntry::Data { .. }
-            | SignedEntry::Grant { .. }
-            | SignedEntry::Heads { .. }
-            | SignedEntry::NotUnderstood { .. }
-    )
-}
-
-/// The refusal for a stored item that [`trim_permits`] does not permit.
-#[must_use]
-pub const fn trim_refused() -> Refusal {
-    Refusal::forbidden("namespace")
-}
-
-/// The first item a relay stores at or above a position: an entry at its own sequence number, or
-/// a segment at the sequence number of its last entry.
-#[derive(Clone, Copy, Debug)]
-pub struct Holder<'a> {
-    /// The first sequence number the item covers: its own for an entry.
-    pub first_seq: u64,
-    /// The last sequence number the item covers: its own for an entry.
-    pub last_seq: u64,
-    /// The entry id of the last entry the item covers: computed for an entry, the owner's
-    /// statement for a segment. `None` when the relay cannot say it.
-    pub last_entry_id: Option<&'a str>,
-}
-
-/// Where the trim of one stream to a position ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrimStop {
-    /// An item ends at the position and is the entry the snapshot names. The trim goes to the
-    /// position.
-    At,
-    /// The position falls inside a segment. A segment goes whole, so this one stays, and the trim
-    /// ends at the sequence number given: the one before the segment's first.
-    Before(u64),
-}
-
-/// Where the trim of a stream to `through` ends. `holder` is the first item stored at or above
-/// `through`, and `expect` the entry id the snapshot names for `through` (none on the snapshot
-/// stream, whose positions the caller takes from the named entry itself).
-///
-/// - The holder ends at `through`: it must be the entry the snapshot names, so its id must be
-///   `expect`.
-/// - The holder is a segment that holds `through` and ends above it: the segment stays and
-///   nothing is checked against it.
-/// - Nothing holds `through`: the snapshot names a position the relay does not hold.
-///
-/// A refusal is 400 `invalid_request`, field `through`, and nothing of the stream goes.
-pub fn trim_stop(
-    through: u64,
-    expect: Option<&str>,
-    holder: Option<Holder<'_>>,
-) -> Result<TrimStop, Refusal> {
-    let refused = Refusal::invalid("through");
-    let Some(holder) = holder else {
-        return Err(refused);
-    };
-    if holder.last_seq == through {
-        if expect.is_some_and(|want| holder.last_entry_id != Some(want)) {
-            return Err(refused);
-        }
-        return Ok(TrimStop::At);
-    }
-    if holder.first_seq <= through && through < holder.last_seq {
-        return Ok(TrimStop::Before(holder.first_seq.saturating_sub(1)));
-    }
-    Err(refused)
-}
-
-/// The creation never goes. `first` is the item stored at sequence number 1 of a stream that no trim
-/// has dropped anything from (`None` when there is none, or the stream has a floor), and `stop`
-/// the sequence number the trim of the stream would end at.
-///
-/// `Ok(true)`: the stream starts with the creation and the trim would drop nothing else, so the
-/// stream is left exactly as it is: no floor, and a read from 1 still returns the creation.
-/// `Ok(false)`: the stream does not start with the creation. A trim that would drop the creation
-/// together with later entries is refused (403 `forbidden`, field `namespace`), because a floor
-/// would hide the creation.
-pub fn trim_keeps_creation(first: Option<TrimItem<'_>>, stop: u64) -> Result<bool, Refusal> {
-    if !first.is_some_and(TrimItem::is_creation) {
-        return Ok(false);
-    }
-    if stop > 1 {
-        return Err(trim_refused());
-    }
-    Ok(true)
 }
 
 impl BlobDropRequest {

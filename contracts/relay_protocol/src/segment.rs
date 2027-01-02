@@ -9,13 +9,10 @@ mod data;
 pub use data::*;
 
 use app_identity_crypto::hex_lower;
-use mutation_log::{EntryReadError, FrameError, SignedEntry};
+use mutation_log::SignedEntry;
 use sha2::{Digest, Sha256};
 
-use crate::{
-    error_fields, is_hex64, Refusal, SegmentAppend, SegmentRef, MAX_SEGMENT_BYTES,
-    MAX_SEGMENT_FRAME_BYTES,
-};
+use crate::{SegmentAppend, MAX_SEGMENT_BYTES, MAX_SEGMENT_FRAME_BYTES};
 
 /// The first 8 bytes of every log segment blob.
 pub const SEGMENT_MAGIC: [u8; 8] = *b"LDBSEG01";
@@ -97,98 +94,4 @@ pub fn segment_frames(bytes: &[u8]) -> Option<Vec<&[u8]>> {
         rest = after;
     }
     Some(frames)
-}
-
-/// The entries of a fetched log segment ([`decode_segment`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SegmentEntries {
-    /// The entries, from `first_seq`, in order.
-    pub entries: Vec<SignedEntry>,
-    /// The format byte of the first frame this build does not understand, when the segment
-    /// holds one: `entries` stop before it, and the stream waits there until a build that knows
-    /// the format reads it.
-    pub stopped_at_format: Option<u8>,
-}
-
-/// Decode and validate the bytes of a fetched log segment against its [`SegmentRef`].
-///
-/// Verifies byte bounds, the framing, the signature of every frame over its bytes, stream
-/// identity (`signer`, `stream`), contiguous sequence numbers `first_seq..=last_seq`, and
-/// that the id of the last entry is `last_entry_id`. The chain links remain the caller's
-/// responsibility. A frame of a format this build does not know ends the entries there
-/// ([`SegmentEntries::stopped_at_format`]); the last-entry check is then not made.
-///
-/// # Errors
-///
-/// Returns a descriptive error naming `segment.blob_id` if any framing or metadata check fails.
-pub fn decode_segment(segment: &SegmentRef, bytes: &[u8]) -> Result<SegmentEntries, String> {
-    let bad = |what: &str| format!("log segment {}: {what}", segment.blob_id);
-    if segment.bytes == 0 || segment.bytes > MAX_SEGMENT_BYTES {
-        return Err(bad("has an unusable length"));
-    }
-    if bytes.len() as u64 != segment.bytes {
-        return Err(bad("has another length than the relay named"));
-    }
-    if segment.last_seq < segment.first_seq {
-        return Err(bad("not a list of entries"));
-    }
-    let frames = segment_frames(bytes).ok_or_else(|| bad("not a list of entries"))?;
-    let mut entries = Vec::with_capacity(frames.len());
-    for (offset, frame) in frames.into_iter().enumerate() {
-        let entry = match SignedEntry::from_frame(frame) {
-            Ok(entry) => entry,
-            Err(EntryReadError::Invalid(FrameError::UnknownFormat(format))) => {
-                return Ok(SegmentEntries {
-                    entries,
-                    stopped_at_format: Some(format),
-                });
-            }
-            Err(_) => return Err(bad("holds an invalid entry")),
-        };
-        let header = entry.header();
-        if header.signer.to_hex() != segment.signer
-            || header.stream.to_hex() != segment.stream
-            || Some(header.seq) != segment.first_seq.checked_add(offset as u64)
-        {
-            return Err(bad("holds another entry than the relay named"));
-        }
-        entries.push(entry);
-    }
-    let last = entries.last().ok_or_else(|| bad("is empty"))?;
-    if last.header().seq != segment.last_seq || last.id().to_hex() != segment.last_entry_id {
-        return Err(bad("does not end at the entry the relay named"));
-    }
-    Ok(SegmentEntries {
-        entries,
-        stopped_at_format: None,
-    })
-}
-
-impl SegmentAppend {
-    /// Validate the fields of a `log.append` segment request.
-    ///
-    /// # Errors
-    ///
-    /// Returns 400 `invalid_request` naming the failing `segment.*` field.
-    pub fn check(&self, max_blob_bytes: Option<u64>) -> Result<(), Refusal> {
-        if !is_hex64(&self.stream) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_STREAM));
-        }
-        if self.first_seq == 0 {
-            return Err(Refusal::invalid(error_fields::SEGMENT_FIRST_SEQ));
-        }
-        if self.last_seq < self.first_seq {
-            return Err(Refusal::invalid(error_fields::SEGMENT_LAST_SEQ));
-        }
-        if !is_hex64(&self.last_entry_id) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_LAST_ENTRY_ID));
-        }
-        if !is_hex64(&self.blob_id) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_SHA256));
-        }
-        if self.bytes == 0 || max_blob_bytes.is_some_and(|limit| self.bytes > limit) {
-            return Err(Refusal::invalid(error_fields::SEGMENT_BYTES));
-        }
-        Ok(())
-    }
 }
