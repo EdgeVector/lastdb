@@ -48,6 +48,7 @@ pub(super) async fn open_from_manifest(
     row: &Row,
     sealed_manifest: &[u8],
     marker: &FileMarker,
+    watch: Option<transfer_progress::Watch>,
 ) -> Result<Vec<u8>, String> {
     let position = row.source.position.as_ref().ok_or(INVALID)?;
     let bound = attachment_index::position_data(database_id, position)?;
@@ -65,24 +66,35 @@ pub(super) async fn open_from_manifest(
     let mut resume = stream
         .as_ref()
         .map(|s| super::resume::Resume::new(s.home(), database_id, &row.source.blob_id));
-    let bytes_total: u64 = manifest.chunks.iter().map(|chunk| chunk.sealed_bytes).sum();
-    let chunks_total = Some(manifest.chunks.len() as u64);
-    let mut watch = transfer_progress::Watch::start(
-        &marker.sha256,
-        TransferDirection::Down,
-        bytes_total,
-        chunks_total,
-    );
+    let manifest_sealed = row.source.bytes;
+    let chunk_bytes: u64 = manifest.chunks.iter().map(|chunk| chunk.sealed_bytes).sum();
+    let bytes_total = manifest_sealed.saturating_add(chunk_bytes);
+    let chunks_total = Some(1 + manifest.chunks.len() as u64);
+    let counted_manifest = watch.is_some();
+    let mut watch = watch.unwrap_or_else(|| {
+        transfer_progress::Watch::start(
+            &marker.sha256,
+            TransferDirection::Down,
+            bytes_total,
+            chunks_total,
+        )
+    });
+    watch.set_totals(bytes_total, chunks_total);
     let download = async {
         let mut out = Vec::new();
         let mut whole = Sha256::new();
         let mut written = 0u64;
-        let mut base = 0u64;
+        // A cached manifest is already local; a fetched one was counted earlier.
+        if !counted_manifest {
+            transfer_progress::begin_blob(manifest_sealed);
+            transfer_progress::chunk_done();
+        }
+        let mut base = manifest_sealed;
         for chunk in &manifest.chunks {
             if !chunk_ok(chunk) {
                 return Err(INVALID.into());
             }
-            transfer_progress::begin_blob(&marker.sha256, base);
+            transfer_progress::begin_blob(base);
             let (sealed, window) =
                 fetch_chunk(client, database_id, key, &bound, chunk, resume.as_ref()).await?;
             if let Some(resume) = &resume {
@@ -92,7 +104,7 @@ pub(super) async fn open_from_manifest(
             whole.update(&window);
             written = written.checked_add(window.len() as u64).ok_or(INVALID)?;
             base = base.saturating_add(chunk.sealed_bytes);
-            transfer_progress::chunk_done(&marker.sha256);
+            transfer_progress::chunk_done();
             if let Some(stream) = &stream {
                 std::io::Write::write_all(&mut stream.as_ref(), &window)
                     .map_err(|_| UNAVAILABLE.to_owned())?;
@@ -113,7 +125,7 @@ pub(super) async fn open_from_manifest(
         }
         Ok(out)
     };
-    let result = transfer_progress::scope(&marker.sha256, download).await;
+    let result = watch.scope(download).await;
     watch.end(result.is_ok());
     result
 }

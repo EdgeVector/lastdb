@@ -124,9 +124,7 @@ impl RelayClient {
             label: "blob download",
         };
         let progress = |done: u64| {
-            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
-                crate::log_sync::transfer_progress::blob_progress(&sha, done);
-            }
+            crate::log_sync::transfer_progress::blob_progress(done);
         };
         let fetched = relay_transfer::get_presigned_file(
             &self.download,
@@ -279,9 +277,7 @@ impl RelayClient {
             label,
         };
         let progress = |done: u64| {
-            if let Some(sha) = crate::log_sync::transfer_progress::active_sha() {
-                crate::log_sync::transfer_progress::blob_progress(&sha, done);
-            }
+            crate::log_sync::transfer_progress::blob_progress(done);
         };
         relay_transfer::get_presigned_bytes(client, &blob, &warn_again, &progress)
             .await

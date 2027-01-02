@@ -95,31 +95,42 @@ async fn put_with_progress(
             )
         })
         .collect();
+    let index_by_sha: HashMap<&str, usize> = plans
+        .iter()
+        .enumerate()
+        .map(|(index, plan)| (plan.sha.as_str(), index))
+        .collect();
     let mut base: HashMap<&str, u64> = plans.iter().map(|plan| (plan.sha.as_str(), 0)).collect();
     let result = async {
         for source in sources {
             let plan = by_digest.get(source.file.sha256.as_str());
             let sha = plan.map(|plan| plan.sha.as_str());
-            if let Some(sha) = sha {
-                let start = *base.get(sha).unwrap_or(&0);
-                transfer_progress::begin_blob(sha, start);
-            }
             let upload = source.upload();
             let put = async { send::put_attachment_files(client, database_id, &[upload]).await };
             let outcome = match sha {
-                Some(sha) => transfer_progress::scope(sha, put).await,
+                Some(sha) => {
+                    let start = *base.get(sha).unwrap_or(&0);
+                    let index = *index_by_sha
+                        .get(sha)
+                        .ok_or_else(|| "missing transfer progress watch".to_owned())?;
+                    watches[index]
+                        .scope(async {
+                            transfer_progress::begin_blob(start);
+                            put.await?;
+                            let next = base
+                                .get(sha)
+                                .copied()
+                                .unwrap_or(0)
+                                .saturating_add(source.file.bytes);
+                            base.insert(sha, next);
+                            transfer_progress::chunk_done();
+                            Ok::<(), String>(())
+                        })
+                        .await
+                }
                 None => put.await,
             };
             outcome?;
-            if let Some(sha) = sha {
-                let next = base
-                    .get(sha)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(source.file.bytes);
-                base.insert(sha, next);
-                transfer_progress::chunk_done(sha);
-            }
         }
         Ok::<(), String>(())
     }

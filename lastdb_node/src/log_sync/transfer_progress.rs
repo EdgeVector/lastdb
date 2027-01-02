@@ -1,11 +1,14 @@
 //! In-memory attached-file transfer progress for the app API.
 //!
-//! Rows are keyed by the plaintext content SHA-256. Counters report sealed
-//! attachment bytes on the Direct Sync `attachment/*` path. Finished rows stay
-//! briefly so a poll can observe completion.
+//! Each request owns one transfer row (by id). Rows still report by plaintext
+//! content SHA-256: overlapping transfers of the same SHA keep separate
+//! lifecycles, and polls aggregate them into one row per file. Counters report
+//! sealed attachment bytes on the Direct Sync `attachment/*` path. Finished
+//! rows stay briefly so a poll can observe completion.
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -17,21 +20,16 @@ const LINGER: Duration = Duration::from_secs(60);
 const MAX_FINISHED: usize = 64;
 
 tokio::task_local! {
-    static ACTIVE: String;
+    static ACTIVE: u64;
 }
 
-/// Run `future` while blob transfers report against content SHA-256 `sha`.
-pub(crate) async fn scope<F: Future>(sha: &str, future: F) -> F::Output {
-    ACTIVE.scope(sha.to_owned(), future).await
-}
-
-/// Content SHA-256 of the transfer this task is reporting, when set.
-pub(crate) fn active_sha() -> Option<String> {
-    ACTIVE.try_with(Clone::clone).ok()
+fn active_id() -> Option<u64> {
+    ACTIVE.try_with(|id| *id).ok()
 }
 
 #[derive(Clone)]
 struct Slot {
+    sha: String,
     direction: TransferDirection,
     bytes_done: u64,
     bytes_total: u64,
@@ -47,7 +45,7 @@ struct Slot {
 /// cancelled read or write cannot leave progress stuck.
 #[must_use]
 pub(crate) struct Watch {
-    sha: String,
+    id: u64,
     ended: bool,
 }
 
@@ -58,18 +56,39 @@ impl Watch {
         bytes_total: u64,
         chunks_total: Option<u64>,
     ) -> Self {
-        begin(sha, direction, bytes_total, chunks_total);
-        Self {
-            sha: sha.to_owned(),
-            ended: false,
-        }
+        let id = begin(sha, direction, bytes_total, chunks_total);
+        Self { id, ended: false }
+    }
+
+    /// Run `future` while blob transfers report against this watch.
+    pub(crate) async fn scope<F: Future>(&self, future: F) -> F::Output {
+        ACTIVE.scope(self.id, future).await
     }
 
     pub(crate) fn end(&mut self, ok: bool) {
         if !self.ended {
-            finish(&self.sha, ok);
+            finish(self.id, ok);
             self.ended = true;
         }
+    }
+
+    /// Expand totals after the sealed manifest names the remaining chunks.
+    pub(crate) fn set_totals(&self, bytes_total: u64, chunks_total: Option<u64>) {
+        let mut slots = slots();
+        let Some(slot) = slots.get_mut(&self.id) else {
+            return;
+        };
+        if slot.state != TransferState::Transferring {
+            return;
+        }
+        slot.bytes_total = slot.bytes_total.max(bytes_total);
+        if let Some(total) = chunks_total {
+            slot.chunks_total = Some(slot.chunks_total.unwrap_or(0).max(total));
+            if slot.chunks_done.is_none() {
+                slot.chunks_done = Some(0);
+            }
+        }
+        slot.bytes_done = slot.bytes_done.min(slot.bytes_total);
     }
 }
 
@@ -79,16 +98,23 @@ impl Drop for Watch {
     }
 }
 
-/// Start or replace a transfer row for `sha`.
-fn begin(sha: &str, direction: TransferDirection, bytes_total: u64, chunks_total: Option<u64>) {
+/// Start a transfer row owned by a unique id.
+fn begin(
+    sha: &str,
+    direction: TransferDirection,
+    bytes_total: u64,
+    chunks_total: Option<u64>,
+) -> u64 {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     if !relay_protocol::is_hex64(sha) {
-        return;
+        return id;
     }
     let mut map = slots();
     expire_in(&mut map);
     map.insert(
-        sha.to_owned(),
+        id,
         Slot {
+            sha: sha.to_owned(),
             direction,
             bytes_done: 0,
             bytes_total,
@@ -99,12 +125,16 @@ fn begin(sha: &str, direction: TransferDirection, bytes_total: u64, chunks_total
             finished_at: None,
         },
     );
+    id
 }
 
 /// The current blob starts after `blob_base` sealed bytes of this file.
-pub(crate) fn begin_blob(sha: &str, blob_base: u64) {
+pub(crate) fn begin_blob(blob_base: u64) {
+    let Some(id) = active_id() else {
+        return;
+    };
     let mut slots = slots();
-    let Some(slot) = slots.get_mut(sha) else {
+    let Some(slot) = slots.get_mut(&id) else {
         return;
     };
     if slot.state != TransferState::Transferring {
@@ -115,9 +145,12 @@ pub(crate) fn begin_blob(sha: &str, blob_base: u64) {
 }
 
 /// Update sealed bytes moved inside the current blob (`blob_done` of that blob).
-pub(crate) fn blob_progress(sha: &str, blob_done: u64) {
+pub(crate) fn blob_progress(blob_done: u64) {
+    let Some(id) = active_id() else {
+        return;
+    };
     let mut slots = slots();
-    let Some(slot) = slots.get_mut(sha) else {
+    let Some(slot) = slots.get_mut(&id) else {
         return;
     };
     if slot.state != TransferState::Transferring {
@@ -130,9 +163,12 @@ pub(crate) fn blob_progress(sha: &str, blob_done: u64) {
 }
 
 /// One chunk envelope (or the single-blob file) finished.
-pub(crate) fn chunk_done(sha: &str) {
+pub(crate) fn chunk_done() {
+    let Some(id) = active_id() else {
+        return;
+    };
     let mut slots = slots();
-    let Some(slot) = slots.get_mut(sha) else {
+    let Some(slot) = slots.get_mut(&id) else {
         return;
     };
     if slot.state != TransferState::Transferring {
@@ -148,9 +184,9 @@ pub(crate) fn chunk_done(sha: &str) {
 }
 
 /// Mark the transfer finished.
-fn finish(sha: &str, ok: bool) {
+fn finish(id: u64, ok: bool) {
     let mut map = slots();
-    if let Some(slot) = map.get_mut(sha) {
+    if let Some(slot) = map.get_mut(&id) {
         if slot.state == TransferState::Transferring {
             if ok {
                 slot.bytes_done = slot.bytes_total;
@@ -168,27 +204,51 @@ fn finish(sha: &str, ok: bool) {
 }
 
 /// Active and lingering transfers, optionally filtered by content SHA-256.
+///
+/// Overlapping owners of the same SHA collapse to one row so the API stays one
+/// file per entry while each request keeps its own lifecycle.
 pub(crate) fn reply(sha: Option<&str>) -> TransfersProgressReply {
     let mut map = slots();
     expire_in(&mut map);
-    let mut transfers: Vec<_> = map
-        .iter()
-        .filter(|(key, _)| sha.is_none_or(|want| key.as_str() == want))
-        .map(|(key, slot)| FileTransferProgress {
-            sha: key.clone(),
-            direction: slot.direction,
-            bytes_done: slot.bytes_done,
-            bytes_total: slot.bytes_total,
-            chunks_done: slot.chunks_done,
-            chunks_total: slot.chunks_total,
-            state: slot.state,
-        })
+    let mut by_sha: HashMap<&str, Vec<&Slot>> = HashMap::new();
+    for slot in map.values() {
+        if sha.is_none_or(|want| slot.sha == want) {
+            by_sha.entry(slot.sha.as_str()).or_default().push(slot);
+        }
+    }
+    let mut transfers: Vec<_> = by_sha
+        .into_iter()
+        .map(|(key, group)| aggregate(key, &group))
         .collect();
     transfers.sort_by(|a, b| a.sha.cmp(&b.sha));
     TransfersProgressReply { transfers }
 }
 
-fn expire_in(map: &mut HashMap<String, Slot>) {
+fn aggregate(sha: &str, group: &[&Slot]) -> FileTransferProgress {
+    let slot = group
+        .iter()
+        .copied()
+        .filter(|slot| slot.state == TransferState::Transferring)
+        .max_by_key(|slot| slot.bytes_done)
+        .or_else(|| {
+            group
+                .iter()
+                .copied()
+                .max_by_key(|slot| slot.finished_at.unwrap_or(Instant::now()))
+        })
+        .expect("aggregate group is non-empty");
+    FileTransferProgress {
+        sha: sha.to_owned(),
+        direction: slot.direction,
+        bytes_done: slot.bytes_done,
+        bytes_total: slot.bytes_total,
+        chunks_done: slot.chunks_done,
+        chunks_total: slot.chunks_total,
+        state: slot.state,
+    }
+}
+
+fn expire_in(map: &mut HashMap<u64, Slot>) {
     let now = Instant::now();
     map.retain(|_, slot| match slot.finished_at {
         Some(at) => now.duration_since(at) < LINGER,
@@ -196,22 +256,24 @@ fn expire_in(map: &mut HashMap<String, Slot>) {
     });
     let mut finished: Vec<_> = map
         .iter()
-        .filter_map(|(sha, slot)| slot.finished_at.map(|at| (at, sha.clone())))
+        .filter_map(|(id, slot)| slot.finished_at.map(|at| (at, *id)))
         .collect();
     if finished.len() <= MAX_FINISHED {
         return;
     }
     finished.sort_by_key(|(at, _)| *at);
     let drop = finished.len() - MAX_FINISHED;
-    for (_, sha) in finished.into_iter().take(drop) {
-        map.remove(&sha);
+    for (_, id) in finished.into_iter().take(drop) {
+        map.remove(&id);
     }
 }
 
-fn slots() -> std::sync::MutexGuard<'static, HashMap<String, Slot>> {
-    static SLOTS: OnceLock<Mutex<HashMap<String, Slot>>> = OnceLock::new();
+fn slots() -> std::sync::MutexGuard<'static, HashMap<u64, Slot>> {
+    static SLOTS: OnceLock<Mutex<HashMap<u64, Slot>>> = OnceLock::new();
     SLOTS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
