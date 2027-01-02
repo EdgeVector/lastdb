@@ -28,48 +28,12 @@ pub enum LogAppendRequest {
     },
 }
 
-/// What a `log.append` carries.
-#[derive(Clone, Copy, Debug)]
-pub enum AppendBody<'a> {
-    /// Inline signed entries.
-    Entries(&'a [SignedEntry]),
-    /// One log segment.
-    Segment(&'a SegmentAppend),
-}
-
 impl LogAppendRequest {
-    /// An append of inline entries.
-    #[must_use]
-    pub const fn entries(database_id: String, entries: Vec<SignedEntry>) -> Self {
-        Self::Entries {
-            database_id,
-            entries,
-        }
-    }
-
-    /// An append of one log segment.
-    #[must_use]
-    pub const fn segment(database_id: String, segment: SegmentAppend) -> Self {
-        Self::Segment {
-            database_id,
-            segment,
-        }
-    }
-
     /// The database named by this append.
     #[must_use]
     pub fn database_id(&self) -> &str {
         match self {
             Self::Entries { database_id, .. } | Self::Segment { database_id, .. } => database_id,
-        }
-    }
-
-    /// The entries or the segment.
-    #[must_use]
-    pub fn body(&self) -> AppendBody<'_> {
-        match self {
-            Self::Entries { entries, .. } => AppendBody::Entries(entries),
-            Self::Segment { segment, .. } => AppendBody::Segment(segment),
         }
     }
 }
@@ -93,16 +57,6 @@ pub struct SegmentAppend {
     pub blob_id: String,
     /// The length of the blob, at least 1.
     pub bytes: u64,
-}
-
-impl SegmentAppend {
-    /// How many entries the segment holds.
-    #[must_use]
-    pub const fn count(&self) -> u64 {
-        self.last_seq
-            .saturating_sub(self.first_seq)
-            .saturating_add(1)
-    }
 }
 
 /// The answer to a `log.append`, counted in entries.
@@ -310,35 +264,6 @@ pub struct DatabaseVersion {
     /// then runs its normal turn for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-}
-
-/// The version of a database: SHA-256, 64 lowercase hex, over one line
-/// `<signer>:<stream>:<head_seq>:<head_entry_id>\n` for each stream head, sorted by signer and
-/// stream. It changes whenever any stream of the database gains an entry, and only then.
-#[must_use]
-pub fn database_version(heads: &[StreamHead]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut lines: Vec<String> = heads
-        .iter()
-        .map(|head| {
-            format!(
-                "{}:{}:{}:{}\n",
-                head.signer.as_deref().unwrap_or(""),
-                head.stream,
-                head.head_seq,
-                head.head_entry_id
-            )
-        })
-        .collect();
-    lines.sort();
-    let mut hash = Sha256::new();
-    for line in &lines {
-        hash.update(line.as_bytes());
-    }
-    hash.finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// `log.trim`: drop what the `snapshot` entry at `seq` of `stream` covers.

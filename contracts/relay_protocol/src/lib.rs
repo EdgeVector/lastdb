@@ -7,9 +7,9 @@
 //! (`cargo run -p relay_protocol --features schema --bin relay-protocol-openapi`), and CI refuses a
 //! committed file that differs. The behavior behind the
 //! shapes (what a relay stores, trims, drops and charges) is in `docs/designs/relay-protocol.md`.
-//! The cleanup rules of that behavior, what a `log.trim` and a `blob.drop` may delete, are the
-//! functions of [`trim_permits`], [`trim_stop`], [`trim_keeps_creation`] and
-//! [`BlobDropRequest::check`]: every relay calls them, so no relay keeps a copy of the rules.
+//! The `blob.drop` validation and stream-fence rules live on [`BlobDropRequest::check`],
+//! [`BlobDropRequest::fenced`] and [`BlobDropRequest::fenced_for`]: every relay calls them, so no
+//! relay keeps a copy of the rules.
 //!
 //! # The rule
 //!
@@ -42,7 +42,6 @@ mod auth;
 mod blob;
 mod caps;
 mod cleanup;
-pub mod discovery;
 mod error;
 mod fields;
 mod log;
@@ -55,9 +54,7 @@ pub mod presigned;
 mod reset;
 mod route;
 mod segment;
-pub mod snapshot_cleanup;
 pub mod snapshot_files;
-pub mod snapshot_staging;
 mod stored;
 mod validate;
 
