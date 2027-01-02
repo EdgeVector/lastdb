@@ -7,7 +7,7 @@ use std::path::Path;
 use lastdb_node::profile::endpoints::Environment;
 
 use super::{
-    dependency_resolve, load_catalog, parse_catalog_env, saved_private_locators, Catalog,
+    dependency_resolve, load_catalog_for, parse_catalog_env, saved_private_locators, Catalog,
     CatalogSource,
 };
 use crate::app_registry_index::{self as registry, managed::InstallReceipt, Resolution};
@@ -170,6 +170,7 @@ fn resolve_in_scope(
 
 pub(super) struct Scope<'a> {
     home: &'a Path,
+    pub(super) node: registry::RunningNode,
     source: &'a CatalogSource,
     env: Option<Environment>,
     channel: String,
@@ -187,9 +188,10 @@ impl<'a> Scope<'a> {
         if source.trust_key.is_some() || std::env::var_os(registry::TRUST_KEY_ENV).is_some() {
             return Err("managed installs require the pinned registry key".into());
         }
-        let _ = registry::running_node(home)?;
+        let node = registry::running_node(home)?;
         Ok(Self {
             home,
+            node,
             source,
             env: parse_catalog_env(source.env.as_deref())?,
             channel: source
@@ -235,7 +237,7 @@ impl<'a> Scope<'a> {
             return Ok(Some("the saved source belongs to another environment"));
         }
         let catalog =
-            match load_catalog(self.home, Some(channel), index, self.env, None, self.fresh) {
+            match load_catalog_for(&self.node, Some(channel), index, self.env, None, self.fresh) {
                 Ok(catalog) => catalog,
                 Err(error) if error.starts_with(registry::NO_LIST_PREFIX) => {
                     return Ok(Some("no eligible signed catalogue is available"));

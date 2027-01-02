@@ -1,10 +1,11 @@
 //! Find the owner socket and ask whether a node answers on it, and which build serves.
 
 use lastdb_api::limits::headers::X_LASTDB_APP;
-use lastdb_api::limits::sockets::OWNER_SOCKET_FILE_NAME;
+use lastdb_api::limits::sockets::{APP_SOCKET_FILE_NAME, OWNER_SOCKET_FILE_NAME};
 use lastdb_api::route::{AppVersionRoute, HealthRoute};
 use lastdb_api::version::AppVersionReply;
 use lastdb_api::{Error, ErrorCode, LaunchEnvironment, Route};
+use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,14 @@ pub(crate) fn resolve_client_home_and_socket(
     Ok((home, sock))
 }
 
+const APP_SOCKET_NEEDS_REGISTERED_APP: &str = "the app socket needs a registered app";
+
+/// True when `error` is an app socket rejecting an unauthenticated or owner-only route.
+pub(crate) fn is_app_socket_refusal(error: &Error) -> bool {
+    (error.code == ErrorCode::PermissionDenied && error.message == APP_SOCKET_NEEDS_REGISTERED_APP)
+        || (error.code == ErrorCode::NotFound && error.message == super::APP_SOCKET_ONLY_APP_API)
+}
+
 /// The build that serves registry commands, where its build string came from, the app API
 /// version it serves, and the resolved daemon socket path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +72,47 @@ pub(crate) struct RunningNode {
     pub(crate) source: &'static str,
     pub(crate) app_api_version: u32,
     pub(crate) socket: PathBuf,
+    pub(crate) signer: Option<String>,
+    /// True when version discovery already proved `socket` is an app socket.
+    pub(crate) app_socket: bool,
+}
+
+impl RunningNode {
+    /// Resolve the `owner.sock` of this running node when `self.socket` is an app socket.
+    /// On failure, returns the primary candidate owner socket path that was checked.
+    pub(crate) fn matching_owner_socket(&self, home: &Path) -> Result<PathBuf, PathBuf> {
+        let mut candidates = Vec::new();
+        if self.socket.file_name() == Some(OsStr::new(APP_SOCKET_FILE_NAME)) {
+            let sibling = self.socket.with_file_name(OWNER_SOCKET_FILE_NAME);
+            if sibling != self.socket {
+                candidates.push(sibling);
+            }
+        }
+        let home_owner = lastdb_node::lastdb_uds::socket_path(home);
+        if home_owner != self.socket && !candidates.contains(&home_owner) {
+            candidates.push(home_owner.clone());
+        }
+        for candidate in &candidates {
+            if self.matches_owner_socket(candidate) {
+                return Ok(candidate.clone());
+            }
+        }
+        Err(candidates.into_iter().next().unwrap_or(home_owner))
+    }
+
+    fn matches_owner_socket(&self, socket: &Path) -> bool {
+        let Ok(ver) = Client::at(socket)
+            .any_build()
+            .timeout(Duration::from_secs(2))
+            .get::<AppVersionRoute>()
+        else {
+            return false;
+        };
+        match (&self.signer, ver.signer.trim().is_empty()) {
+            (Some(expected), false) => ver.signer == *expected,
+            _ => ver.build == self.build && ver.app_api_version == self.app_api_version,
+        }
+    }
 }
 
 enum ConnectProbe {
@@ -71,15 +121,16 @@ enum ConnectProbe {
     Failed,
 }
 
-fn query_app_version(socket: &Path, from_env: bool) -> Result<AppVersionReply, Error> {
+fn query_app_version(socket: &Path, from_env: bool) -> Result<(AppVersionReply, bool), Error> {
     let client = Client::at(socket)
         .any_build()
         .timeout(Duration::from_secs(2));
     match client.get::<AppVersionRoute>() {
+        Ok(version) => Ok((version, false)),
         Err(error)
             if from_env
                 && error.code == ErrorCode::PermissionDenied
-                && error.message == "the app socket needs a registered app" =>
+                && error.message == APP_SOCKET_NEEDS_REGISTERED_APP =>
         {
             let Some(app) = std::env::var(LaunchEnvironment::LASTDB_APP)
                 .ok()
@@ -88,9 +139,12 @@ fn query_app_version(socket: &Path, from_env: bool) -> Result<AppVersionReply, E
             else {
                 return Err(error);
             };
-            client.header(X_LASTDB_APP, app).get::<AppVersionRoute>()
+            client
+                .header(X_LASTDB_APP, app)
+                .get::<AppVersionRoute>()
+                .map(|version| (version, true))
         }
-        reply => reply,
+        Err(error) => Err(error),
     }
 }
 
@@ -101,7 +155,7 @@ fn connect_failed(error: &Error) -> bool {
             .starts_with("failed to connect to daemon socket at ")
 }
 
-fn probe_connect(socket: &Path, from_env: bool) -> ConnectProbe {
+fn probe_connect(socket: &Path, implicit_home: bool) -> ConnectProbe {
     match UnixStream::connect(socket) {
         Ok(_) => ConnectProbe::Connected,
         Err(err)
@@ -109,7 +163,7 @@ fn probe_connect(socket: &Path, from_env: bool) -> ConnectProbe {
                 err.kind(),
                 ErrorKind::NotFound | ErrorKind::ConnectionRefused
             ) || (err.kind() == ErrorKind::PermissionDenied
-                && !from_env
+                && implicit_home
                 && crate::app_sandbox::caller_is_sandboxed()) =>
         {
             ConnectProbe::Absent
@@ -118,7 +172,10 @@ fn probe_connect(socket: &Path, from_env: bool) -> ConnectProbe {
     }
 }
 
-fn valid_running_node(socket: PathBuf, version: AppVersionReply) -> Result<RunningNode, String> {
+fn valid_running_node(
+    socket: PathBuf,
+    (version, app_socket): (AppVersionReply, bool),
+) -> Result<RunningNode, String> {
     if version.app_api_version == 0 || version.build.trim().is_empty() {
         let error = Error::new(
             ErrorCode::VersionMismatch,
@@ -129,11 +186,14 @@ fn valid_running_node(socket: PathBuf, version: AppVersionReply) -> Result<Runni
         );
         return Err(describe(&error));
     }
+    let signer = (!version.signer.trim().is_empty()).then_some(version.signer);
     Ok(RunningNode {
         build: version.build,
         source: "socket",
         app_api_version: version.app_api_version,
         socket,
+        signer,
+        app_socket,
     })
 }
 
@@ -202,6 +262,8 @@ fn offline_node(socket: PathBuf) -> RunningNode {
                     source: "lastdbd",
                     app_api_version,
                     socket,
+                    signer: None,
+                    app_socket: false,
                 };
             }
         }
@@ -211,6 +273,8 @@ fn offline_node(socket: PathBuf) -> RunningNode {
         source: "cli",
         app_api_version,
         socket,
+        signer: None,
+        app_socket: false,
     }
 }
 
@@ -219,10 +283,12 @@ fn offline_node(socket: PathBuf) -> RunningNode {
 /// returns the build of the sibling `lastdbd` (or of this CLI) and the compiled app API version
 /// for offline catalog use; a timeout or failed negotiation with a running daemon is an error.
 pub(crate) fn running_node(home: &Path) -> Result<RunningNode, String> {
-    let (sock, from_env) = resolve_client_socket(home, crate::data_dir_from_args().is_some())?;
+    let data_dir_given = crate::data_dir_from_args().is_some();
+    let (sock, from_env) = resolve_client_socket(home, data_dir_given)?;
+    let implicit_home = !data_dir_given && !from_env;
     match query_app_version(&sock, from_env) {
         Ok(version) => valid_running_node(sock, version),
-        Err(error) if connect_failed(&error) => match probe_connect(&sock, from_env) {
+        Err(error) if connect_failed(&error) => match probe_connect(&sock, implicit_home) {
             ConnectProbe::Absent => Ok(offline_node(sock)),
             ConnectProbe::Connected => match query_app_version(&sock, from_env) {
                 Ok(version) => valid_running_node(sock, version),
@@ -264,9 +330,8 @@ impl Client {
             }
             Some(_) => return None,
             None => {
-                return ms("lastdb-free-until-ms").map(|until_ms| {
-                    crate::payment_warning::Warning::FreeEnding { until_ms }
-                })
+                return ms("lastdb-free-until-ms")
+                    .map(|until_ms| crate::payment_warning::Warning::FreeEnding { until_ms })
             }
         }
         // Accept only compiled-in origins, even when the socket was overridden.
