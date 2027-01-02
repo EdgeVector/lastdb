@@ -44,6 +44,36 @@ fn resolve_client_socket(home: &Path, data_dir_given: bool) -> Result<(PathBuf, 
     }
 }
 
+fn sandbox_home_matches(home: &Path) -> bool {
+    std::env::var_os(LaunchEnvironment::LASTDB_HOME)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| lastdb_node::profile::paths::expand_tilde_path(v).ok())
+        .is_some_and(|env_home| crate::app_sandbox::same_canonical_path(home, &env_home))
+}
+
+/// The socket `running_node` probes for `home`: `LASTDB_SOCKET_PATH` when `--data-dir` was not
+/// given, or inside Seatbelt when `--data-dir` names `LASTDB_HOME` and `LASTDB_SOCKET_PATH` is
+/// an external socket; otherwise `<home>/owner.sock`.
+fn resolve_running_node_socket(
+    home: &Path,
+    data_dir_given: bool,
+) -> Result<(PathBuf, bool), String> {
+    if !data_dir_given {
+        return resolve_client_socket(home, false);
+    }
+    if crate::app_sandbox::caller_is_sandboxed() && sandbox_home_matches(home) {
+        if let Some(raw) = std::env::var_os(lastdb_api::limits::sockets::SOCKET_RULE.path_env)
+            .filter(|v| !v.is_empty())
+        {
+            let sock = lastdb_node::profile::paths::expand_tilde_path(raw)?;
+            if crate::app_sandbox::is_external_socket(home, &sock) {
+                return Ok((sock, true));
+            }
+        }
+    }
+    Ok((home.join(OWNER_SOCKET_FILE_NAME), false))
+}
+
 /// The home and the owner socket the CLI talks to. `LASTDB_SOCKET_PATH` names the socket
 /// when no `--data-dir` is given.
 pub(crate) fn resolve_client_home_and_socket(
@@ -284,7 +314,7 @@ fn offline_node(socket: PathBuf) -> RunningNode {
 /// for offline catalog use; a timeout or failed negotiation with a running daemon is an error.
 pub(crate) fn running_node(home: &Path) -> Result<RunningNode, String> {
     let data_dir_given = crate::data_dir_from_args().is_some();
-    let (sock, from_env) = resolve_client_socket(home, data_dir_given)?;
+    let (sock, from_env) = resolve_running_node_socket(home, data_dir_given)?;
     let implicit_home = !data_dir_given && !from_env;
     match query_app_version(&sock, from_env) {
         Ok(version) => valid_running_node(sock, version),
