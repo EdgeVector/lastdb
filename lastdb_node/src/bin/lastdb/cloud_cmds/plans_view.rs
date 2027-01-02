@@ -147,7 +147,7 @@ pub(crate) fn normalize_to_display_units(raw_bytes: u64) -> u64 {
                 let Some(rem) = after_gib.checked_sub(mib100 * BINARY_100_MIB_BYTES) else {
                     break;
                 };
-                if rem % DISPLAY_100_MB == 0 {
+                if rem.is_multiple_of(DISPLAY_100_MB) {
                     return tib
                         .saturating_mul(DISPLAY_TB)
                         .saturating_add(gib.saturating_mul(DISPLAY_GB))
@@ -157,11 +157,11 @@ pub(crate) fn normalize_to_display_units(raw_bytes: u64) -> u64 {
             }
         }
     }
-    if raw_bytes % BINARY_TIB_BYTES == 0 {
+    if raw_bytes.is_multiple_of(BINARY_TIB_BYTES) {
         (raw_bytes / BINARY_TIB_BYTES).saturating_mul(DISPLAY_TB)
-    } else if raw_bytes % BINARY_GIB_BYTES == 0 {
+    } else if raw_bytes.is_multiple_of(BINARY_GIB_BYTES) {
         (raw_bytes / BINARY_GIB_BYTES).saturating_mul(DISPLAY_GB)
-    } else if raw_bytes % BINARY_MIB_BYTES == 0 {
+    } else if raw_bytes.is_multiple_of(BINARY_MIB_BYTES) {
         (raw_bytes / BINARY_MIB_BYTES).saturating_mul(DISPLAY_MB)
     } else {
         raw_bytes
